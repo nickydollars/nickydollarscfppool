@@ -466,6 +466,52 @@ describe('member invite codes', () => {
   });
 });
 
+describe('early joining: before opensAt', () => {
+  const FUTURE = 3 * 86400e3;
+  test('(a) joining with the master code works before opensAt', async () => {
+    await setConfig(OPEN); await setLaunch(FUTURE);
+    await assertSucceeds(setDoc(doc(authed('early1'), 'members/early1'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
+  });
+  test('(b) making a code and joining with a member code both work before opensAt', async () => {
+    await setConfig(OPEN); await setLaunch(FUTURE);
+    const owner = await member('m1');
+    await assertSucceeds(makeCode(owner, 'm1', 'EARLYCODE001', 1));
+    await assertSucceeds(redeem(authed('early2'), 'early2', 'EARLYCODE001', 'm1'));
+  });
+  test('(c) members cannot create or edit a bracket or a payment before opensAt (admin still can)', async () => {
+    await setConfig(OPEN);
+    const db = await member('m1');
+    await setDoc(doc(db, 'brackets/b1'), bracket());          // saved while entries were open…
+    await setDoc(doc(db, 'payments/b1'), payment());
+    await setLaunch(FUTURE);                                    // …then the launch moved into the future
+    await assertFails(setDoc(doc(db, 'brackets/b2'), bracket({ slot: 2 })));
+    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ tiebreak: 60 })));
+    await assertFails(setDoc(doc(db, 'payments/b2'), payment({ slot: 2, bracketId: 'b2' })));
+    await assertFails(setDoc(doc(db, 'payments/b1'), payment({ name: 'Edited' }), { merge: true }));
+    await assertSucceeds(setDoc(doc(admin(), 'brackets/b3'), bracket()));
+  });
+  test('(d) a visitor with no code (or a made-up one) cannot become a member before opensAt', async () => {
+    await setConfig(OPEN); await setLaunch(FUTURE);
+    await assertFails(setDoc(doc(authed('x1'), 'members/x1'), { code: 'NOTACODE12', invitedBy: 'admin', ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(authed('x2'), 'members/x2'), { code: 'NOTACODE12', invitedBy: 'someone', ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(nobody(), 'members/x3'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
+  });
+  test('(e) cap, pause and stop-at-deadline still block member invites before opensAt', async () => {
+    await setConfig(OPEN); await setLaunch(FUTURE);
+    const owner = await member('m1');
+    await setSettings({ memberInviteCap: 1 });
+    await assertSucceeds(makeCode(owner, 'm1', 'CAPEARLY0001', 1));
+    await assertFails(makeCode(owner, 'm1', 'CAPEARLY0002', 2));                      // cap reached: no more codes to hand out
+    await setSettings({ memberInviteCap: 1, memberInvitesPaused: true });
+    await assertFails(redeem(authed('j1'), 'j1', 'CAPEARLY0001', 'm1'));              // paused
+    await setSettings({ memberInviteCap: 1, stopInvitesAtDeadline: true });
+    await setConfig(LOCKED);
+    await assertFails(redeem(authed('j1'), 'j1', 'CAPEARLY0001', 'm1'));              // past the entry deadline
+    await setSettings({ memberInviteCap: 1 });
+    await assertSucceeds(redeem(authed('j1'), 'j1', 'CAPEARLY0001', 'm1'));
+  });
+});
+
 describe('leaderboard summary', () => {
   const row = { id: 'b1', name: 'Pat', bracketName: 'Chalk', champion: 'Team 1', pts: 4, max: 28, tiebreak: 54 };
   test('only the admin can write it (members, outsiders, other Google accounts, signed-out: denied)', async () => {
