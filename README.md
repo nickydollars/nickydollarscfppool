@@ -72,6 +72,17 @@ Two ways in, both enforced by `firestore.rules`:
 - **After the deadline, open Admin once** (or press Rebuild) so the standings exist. Members can read them only after lock.
 - The Leaderboard panel listens to that one doc. A full bracket is read by id only when someone clicks a row, and kept in the browser for 24 hours.
 
+## Payments and the pot
+
+- **Admin → Payments** lists one row per bracket (person, bracket, Venmo) with a **Paid** checkbox that saves immediately to `payments/{bracketId}` (`paid`, `paidAt`). Payments stay admin-read-only; a member re-saving a bracket can't change `paid`/`paidAt` (rules).
+- The header shows brackets entered, paid count, **pot collected** (paid × $20) and **still owed** (unpaid × $20).
+- Members see only one number, **Pot: $X**, on the leaderboard (after lock). The admin's browser writes `potPaid`/`paidCount` into `leaderboard/main` when a box is toggled or the leaderboard is rebuilt.
+- To hide the pot from members: untick **Show the pot … on the leaderboard** in Admin → Payments. That saves `config/settings.showPotPublicly` (default true) and mirrors it to `leaderboard/main.showPot`.
+
+## Printing / PDF
+
+**Download / Print PDF** (My Bracket, and on any bracket opened from the leaderboard after lock) opens the browser's print dialog with only that bracket on one landscape page. Choose *Save as PDF*. **Print all my brackets** prints one per page. Correct/wrong picks are marked ✓/✗ (not colour only). Before lock, members can only print brackets they loaded with Find My Brackets.
+
 ## How the admin works
 
 - Scroll to the bottom (or tap **Admin**) → **Admin sign-in** with Google as `nickydollars@gmail.com`. The rules only accept that verified email.

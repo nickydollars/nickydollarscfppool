@@ -538,11 +538,13 @@ function wireLive(){
     setSaveMsg('msg', 'Starting a new bracket. Make your picks, then Save.');
   };
   $('btnPrint').onclick = function(){
-    const name = $('inpName').value.trim(), venmo = $('inpVenmo').value.trim();
-    $('printWho').textContent = (name ? ('Name: ' + name + '  ·  Bracket: ' + ($('inpBn').value.trim() || 'Bracket ' + (currentSlot || 1)) + (venmo ? '  ·  ' + venmo : '')) : 'Name: ______________________   Venmo: ______________________') + '  ·  Printed ' + new Date().toLocaleString();
-    document.querySelector('.print-only').style.display = 'block';
-    window.print();
+    const saved = myRecs.find(r => r.slot === currentSlot && r.venmoSlug === venmoSlug());
+    const bn = $('inpBn').value.trim();
+    printBrackets([{name:$('inpName').value.trim(), bracketName:bn || undefined, slot:currentSlot || 1, picks:{...myPicks},
+      tiebreak:$('inpTb').value.trim() === '' ? null : Number($('inpTb').value), ts:saved ? tsMs(saved.ts) : null}]);
   };
+  $('btnPrintAll').onclick = () => printBrackets(myRecs.map(r => ({...r, ts:tsMs(r.ts)})));
+  $('btnPrintLb').onclick = () => { if(lbDetailCurrent) printBrackets([lbDetailCurrent]); };
   $('btnCloseLbDetail').onclick = () => { $('lbDetailWrap').style.display = 'none'; };
 
   // Trash Talk
@@ -609,6 +611,7 @@ function renderMyList(){
   const el = $('myList');
   el.innerHTML = myRecs.map(d => '<button class="chip' + (d.slot === currentSlot ? ' on' : '') + '" data-slot="' + d.slot + '">#' + d.slot + ' ' + esc(d.name) + ' · <span class="chip-sub">' + esc(bracketLabel(d)) + '</span></button>').join('');
   el.querySelectorAll('.chip').forEach(chip => chip.onclick = function(){ loadBracketData(myRecs.find(d => String(d.slot) === chip.dataset.slot)); });
+  $('btnPrintAll').hidden = myRecs.length < 2;
 }
 async function showMyBrackets(){
   try{ myRecs = await fetchMyBrackets(venmoSlug()); }catch(e){ console.error(e); return null; }
@@ -671,7 +674,7 @@ async function saveBracket(){
     try{
       const batch = writeBatch(db);
       batch.set(doc(db, 'brackets', id), bracket);
-      batch.set(doc(db, 'payments', id), payment);
+      batch.set(doc(db, 'payments', id), payment, {merge:true});   // merge: keeps the admin's paid/paidAt
       await batch.commit();
     }catch(e){
       // The rules forbid changing a payment's stored Venmo. If an edit is refused, retry with the bracket alone.
@@ -684,6 +687,42 @@ async function saveBracket(){
     syncChatAuthorDefault();
     showMyBrackets();
   } finally { saving = false; }
+}
+
+/* =====================================================================
+   PRINT / PDF — fills #printArea with one page per bracket and opens the
+   browser's print dialog ("Save as PDF"). Uses data already on the page:
+   no new reads. Correct/wrong picks are marked ✓ / ✗ (not colour only).
+   ===================================================================== */
+const SITE_TITLE = 'College Football Playoff Pool 2026';
+function printBrackets(list){
+  list = (list || []).filter(Boolean);
+  if(!list.length) return;
+  const area = $('printArea');
+  const official = lbOfficial || {};
+  const graded = Object.keys(official).length > 0;
+  const key = ROUNDS.map(r => ROUND_META[r.key].label + ' ' + PTS[r.key]).join(' · ');
+  area.innerHTML = list.map((d, i) => {
+    const champ = d.picks && d.picks.final ? teamOf(d.picks.final).name : '—';
+    return '<section class="print-page">' +
+      '<div class="pp-head"><div><div class="pp-title">' + esc(SITE_TITLE) + '</div><div style="font-size:10px;">Brought to you by Pig Entertainment</div></div>' +
+      '<div class="pp-who"><b>' + esc(d.name || 'Name: ____________') + '</b><br>' + esc(bracketLabel(d)) + '</div></div>' +
+      '<div class="pp-meta"><span><b>Champion pick:</b> ' + esc(champ) + '</span>' +
+      '<span><b>Tiebreaker (title-game total):</b> ' + (d.tiebreak != null && d.tiebreak !== '' ? esc(d.tiebreak) : '—') + '</span>' +
+      '<span><b>Entered:</b> ' + (d.ts ? esc(fmtET(d.ts)) : 'not saved yet') + '</span>' +
+      '<span><b>Printed:</b> ' + esc(fmtET(Date.now())) + '</span></div>' +
+      '<div class="bracket" id="ppB' + i + '"></div>' +
+      '<div class="pp-key"><span><b>Points per correct pick:</b> ' + esc(key) + '</span><span>Seeds 1–4 have a first-round bye</span>' +
+      '<span>● pick' + (graded ? ' · ✓ correct · ✗ wrong' : '') + '</span></div></section>';
+  }).join('');
+  list.forEach((d, i) => renderBracket($('ppB' + i), d.picks || {}, {editable:false, official: graded ? official : null}));
+  const prev = document.title;
+  const who = list[0].name || 'Bracket';
+  document.title = 'CFP Pool 2026 - ' + who + ' - ' + (list.length > 1 ? 'All brackets' : bracketLabel(list[0]));   // default PDF file name
+  const restore = () => { document.title = prev; window.removeEventListener('afterprint', restore); };
+  window.addEventListener('afterprint', restore);
+  setTimeout(restore, 60000);   // some mobile browsers never fire afterprint
+  window.print();
 }
 
 /* =====================================================================
@@ -729,7 +768,7 @@ function rankEntries(entries, officialTotal){
 const LB_PAGE_ROWS = 1000;
 const BRACKET_CACHE_TTL = 24 * 3600e3;
 let lbEntries = [], lbOfficial = {}, lbOfficialTotal = null;
-let lbPages = {}, lbMeta = null;          // page id -> rows; meta from leaderboard/main
+let lbPages = {}, lbMeta = null, lbDetailCurrent = null;          // page id -> rows; meta from leaderboard/main
 let lbUnsubs = [], lbPageUnsubs = {}, lbInView = false;
 function canListBrackets(){ return isAdmin || entriesLocked(); }
 function lbPageId(i){ return i === 0 ? 'main' : 'p' + (i + 1); }
@@ -809,7 +848,11 @@ function renderLeaderboard(){
   const rows = [];
   for(let i = 0; i < pages; i++) rows.push(...(lbPages[lbPageId(i)] || []));
   lbEntries = rows.map(r => ({id:r.id, name:r.name, bracketName:r.bracketName, bracket:bracketLabel(r), champion:r.champion || '—', points:r.pts, max:r.max, tiebreak:r.tiebreak}));
-  if(!lbMeta){
+  const pot = $('potLine');
+  const showPot = !!lbMeta && lbMeta.showPot !== false && typeof lbMeta.potPaid === 'number';
+  pot.hidden = !showPot;
+  if(showPot) pot.textContent = 'Pot: $' + lbMeta.potPaid.toLocaleString('en-US');
+  if(!lbMeta || lbMeta.count == null){   // no standings built yet (the doc may only hold the pot)
     tbody.innerHTML = '';
     $('boardStatus').textContent = isAdmin ? 'No standings yet. Use "Rebuild leaderboard" in Admin.' : 'Standings will appear here shortly.';
     renderChat(); return;
@@ -827,13 +870,13 @@ function renderLeaderboard(){
       $('lbDetailName').textContent = entry.name + ' - ' + entry.bracket;
       $('lbDetailMeta').textContent = 'Tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—') + ' · loading picks…';
       $('lbDetailWrap').style.display = 'block';
-      $('bracketLbDetail').innerHTML = '';
+      $('bracketLbDetail').innerHTML = ''; lbDetailCurrent = null;
       $('lbDetailWrap').scrollIntoView({behavior:'smooth'});
       let d = null;
       try{ d = await fetchBracket(entry.id); }catch(err){ console.error(err); }
       if(!mounted) return;
       $('lbDetailMeta').textContent = 'Tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—') + (d ? '' : ' · could not load these picks');
-      if(d) renderBracket($('bracketLbDetail'), d.picks, {editable:false, official:lbOfficial});
+      if(d){ renderBracket($('bracketLbDetail'), d.picks, {editable:false, official:lbOfficial}); lbDetailCurrent = {...d, name:entry.name, bracketName:entry.bracketName}; }
     };
   });
   const finals = lbMeta.finals != null ? lbMeta.finals : '?';
@@ -844,7 +887,11 @@ function renderLeaderboard(){
 
 /* Admin only: read every bracket once, score with the same code as always, write the summary pages. */
 async function rebuildLeaderboard(){
-  const [bSnap, oSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDoc(doc(db, 'official', 'main'))]);
+  const [bSnap, oSnap, pSnap, sSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDoc(doc(db, 'official', 'main')),
+    getDocs(collection(db, 'payments')), getDoc(doc(db, 'config', 'settings'))]);
+  const ids = new Set(bSnap.docs.map(d => d.id));
+  const paidCount = pSnap.docs.filter(p => ids.has(p.id) && p.data().paid === true).length;
+  const showPot = !sSnap.exists() || sSnap.data().showPotPublicly !== false;
   const off = oSnap.exists() ? oSnap.data() : {};
   const picks = off.picks || {}, total = off.finalTotal != null ? off.finalTotal : null;
   const entries = bSnap.docs.map(d => {
@@ -861,7 +908,8 @@ async function rebuildLeaderboard(){
   for(let i = 0; i < pages; i++){
     const chunk = rows.slice(i * LB_PAGE_ROWS, (i + 1) * LB_PAGE_ROWS);
     batch.set(doc(db, 'leaderboard', lbPageId(i)), i === 0
-      ? {updatedAt:serverTimestamp(), pages:pages, count:rows.length, finals:Object.keys(picks).length, rows:chunk}
+      ? {updatedAt:serverTimestamp(), pages:pages, count:rows.length, finals:Object.keys(picks).length, rows:chunk,
+         paidCount:paidCount, potPaid:paidCount * ENTRY_FEE, showPot:showPot}
       : {updatedAt:serverTimestamp(), rows:chunk});
   }
   for(let i = pages; i < oldPages; i++) batch.delete(doc(db, 'leaderboard', lbPageId(i)));
@@ -1133,6 +1181,7 @@ async function loadSettings(){
     $('inpInviteCap').value = d.memberInviteCap != null ? d.memberInviteCap : DEFAULT_INVITE_CAP;
     $('chkInvitesPaused').checked = !!d.memberInvitesPaused;
     $('chkStopAtDeadline').checked = !!d.stopInvitesAtDeadline;
+    showPotSetting = d.showPotPublicly !== false; $('chkShowPot').checked = showPotSetting;
   }catch(e){ setMsg('settingsMsg', false, 'Could not load: ' + errText(e)); }
 }
 $('btnSaveSettings').onclick = async function(){
@@ -1140,7 +1189,7 @@ $('btnSaveSettings').onclick = async function(){
   if(!Number.isInteger(cap) || cap < 0 || cap > 100){ setMsg('settingsMsg', false, 'Codes per member must be a whole number from 0 to 100.'); return; }
   setMsg('settingsMsg', null, 'Saving...');
   try{
-    await setDoc(doc(db, 'config', 'settings'), {memberInviteCap:cap, memberInvitesPaused:$('chkInvitesPaused').checked, stopInvitesAtDeadline:$('chkStopAtDeadline').checked});
+    await setDoc(doc(db, 'config', 'settings'), {memberInviteCap:cap, memberInvitesPaused:$('chkInvitesPaused').checked, stopInvitesAtDeadline:$('chkStopAtDeadline').checked}, {merge:true});
   }catch(e){ setMsg('settingsMsg', false, 'Save failed: ' + errText(e)); return; }
   setMsg('settingsMsg', true, 'Saved.');
 };
@@ -1297,19 +1346,54 @@ $('btnSaveResults').onclick = async function(){
 };
 $('btnRebuildLb').onclick = rebuildWithMessage;
 
-function renderPayments(rows){   // who owes what — one line per Venmo account, however many brackets they entered
-  const by = {};
-  rows.forEach(d => {
-    const k = slug(d.venmo) || '(missing)';
-    (by[k] = by[k] || {venmo:d.venmo || '(missing)', names:new Set(), brackets:[], n:0}).n++;
-    by[k].names.add(d.name); by[k].brackets.push(bracketLabel(d));
-  });
-  const list = Object.values(by).sort((a,b) => b.n - a.n);
-  const total = list.reduce((s,x) => s + x.n, 0);
-  $('payStatus').textContent = list.length + ' Venmo account' + (list.length===1?'':'s') + ' · ' + total + ' bracket' + (total===1?'':'s') + ' · $' + (total*ENTRY_FEE) + ' expected at $' + ENTRY_FEE + ' each';
-  document.querySelector('#payTable tbody').innerHTML = list.map(x =>
-    '<tr><td>' + esc(x.venmo) + '</td><td>' + esc([...x.names].join(', ')) + '<span class="lb-sub show">' + esc(x.brackets.join(', ')) + '</span></td><td>' + x.n + '</td><td>$' + (x.n*ENTRY_FEE) + '</td></tr>').join('');
+/* ---- Payments: one row per bracket, Paid checkbox saves immediately (payments/{bracketId}.paid / paidAt) ---- */
+let payRows = [], payFilter = 'all', showPotSetting = true;
+function renderPayments(rows){ payRows = rows; drawPayments(); }
+function drawPayments(flashId){
+  const paid = payRows.filter(r => r.paid).length, total = payRows.length;
+  $('psEntered').textContent = total; $('psPaid').textContent = paid;
+  $('psPot').textContent = '$' + (paid * ENTRY_FEE).toLocaleString('en-US');
+  $('psOwed').textContent = '$' + ((total - paid) * ENTRY_FEE).toLocaleString('en-US');
+  const q = $('paySearch').value.trim().toLowerCase();
+  const list = payRows
+    .filter(r => payFilter === 'all' || (payFilter === 'paid') === !!r.paid)
+    .filter(r => !q || (r.name || '').toLowerCase().includes(q) || bracketLabel(r).toLowerCase().includes(q));
+  $('payStatus').textContent = 'Showing ' + list.length + ' of ' + total + ' bracket' + (total === 1 ? '' : 's') + ' · $' + ENTRY_FEE + ' each';
+  const tbody = document.querySelector('#payTable tbody');
+  tbody.innerHTML = list.map(r =>
+    '<tr class="' + (r.paid ? 'paid' : 'unpaid') + '" data-id="' + esc(r.id) + '"><td>' + esc(r.name) + '</td><td>' + esc(bracketLabel(r)) + '</td><td>' + esc(r.venmo || '—') + '</td>' +
+    '<td><label><input type="checkbox" data-pay="' + esc(r.id) + '"' + (r.paid ? ' checked' : '') + ' aria-label="Paid: ' + esc(personAndBracket(r)) + '">' +
+    '<span class="paylbl">' + (r.paid ? 'Paid' : 'Unpaid') + '</span></label>' + (flashId === r.id ? '<span class="flash">Saved</span>' : '') + '</td></tr>').join('');
+  tbody.querySelectorAll('input[data-pay]').forEach(cb => cb.onchange = () => togglePaid(cb.dataset.pay, cb.checked, cb));
+  if(flashId) setTimeout(() => { const f = tbody.querySelector('tr[data-id="' + CSS.escape(flashId) + '"] .flash'); if(f) f.remove(); }, 1500);
 }
+async function togglePaid(id, paid, cb){
+  cb.disabled = true;
+  try{ await setDoc(doc(db, 'payments', id), {paid:paid, paidAt: paid ? serverTimestamp() : null}, {merge:true}); }   // creates the doc if the bracket has none yet
+  catch(e){ cb.checked = !paid; cb.disabled = false; $('payStatus').textContent = 'Save failed: ' + errText(e); return; }
+  const row = payRows.find(r => r.id === id); if(row) row.paid = paid;
+  drawPayments(id);
+  writePotSummary();
+}
+async function writePotSummary(){   // members only ever see this one number (if showPotPublicly), never who paid
+  const n = payRows.filter(r => r.paid).length;
+  try{ await setDoc(doc(db, 'leaderboard', 'main'), {paidCount:n, potPaid:n * ENTRY_FEE, showPot:showPotSetting}, {merge:true}); }
+  catch(e){ console.error('pot summary', e); }
+}
+document.querySelectorAll('[data-payf]').forEach(c => c.onclick = () => {
+  payFilter = c.dataset.payf;
+  document.querySelectorAll('[data-payf]').forEach(x => x.classList.toggle('on', x === c));
+  drawPayments();
+});
+$('paySearch').addEventListener('input', () => drawPayments());
+$('chkShowPot').onchange = async function(){
+  showPotSetting = this.checked;
+  try{
+    await setDoc(doc(db, 'config', 'settings'), {showPotPublicly:showPotSetting}, {merge:true});
+    await setDoc(doc(db, 'leaderboard', 'main'), {showPot:showPotSetting}, {merge:true});
+    $('payStatus').textContent = showPotSetting ? 'The pot is shown on the leaderboard.' : 'The pot is hidden from members.';
+  }catch(e){ this.checked = !showPotSetting; showPotSetting = this.checked; $('payStatus').textContent = 'Save failed: ' + errText(e); }
+};
 async function loadSubmissions(){
   const status = $('submissionsStatus');
   const tbody = document.querySelector('#submissionsTable tbody');
@@ -1318,7 +1402,7 @@ async function loadSubmissions(){
   try{ [bSnap, pSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDocs(collection(db, 'payments'))]); }
   catch(e){ status.textContent = 'Could not load: ' + errText(e); return; }
   const pay = Object.fromEntries(pSnap.docs.map(d => [d.id, d.data()]));
-  const rows = bSnap.docs.map(d => ({id:d.id, ...d.data(), venmo:(pay[d.id] || {}).venmo || ''}));
+  const rows = bSnap.docs.map(d => ({id:d.id, ...d.data(), venmo:(pay[d.id] || {}).venmo || '', paid:(pay[d.id] || {}).paid === true}));
   if(!rows.length){ status.textContent = 'No brackets submitted yet.'; renderPayments([]); return; }
   rows.sort((a,b) => (tsMs(a.ts)||0) - (tsMs(b.ts)||0));
   status.textContent = rows.length + ' bracket' + (rows.length===1?'':'s') + ' submitted';
