@@ -372,7 +372,7 @@ function onStateChange(){
   if(v === 'site' && !mounted) mountLive();
   if(v !== 'site' && mounted) unmountLive();
   placeRules();
-  renderNav(); renderLanding(); updateBanner(); renderAdminPreview(); renderInvitePanel();
+  renderNav(); renderLanding(); updateBanner(); renderAdminPreview(); renderInvitePanel(); renderRequestCard();
   if(mounted){
     renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
     updateProgress();
@@ -742,6 +742,52 @@ function printBrackets(list){
 }
 
 /* =====================================================================
+   "WANT IN?" REQUEST CARD — public visitors leave name / who sent them /
+   phone. One request per browser (doc id = anonymous uid; the rules refuse
+   a second write). Does not grant access. Phone numbers are never logged,
+   never shown to visitors or members, and never leave Firestore.
+   ===================================================================== */
+const REQ_KEY = 'cfp:inviteRequested', REQ_GAP_MS = 20000;
+let reqLastAt = 0;
+function normPhone(raw){   // US mobile -> 10 digits, or null
+  let d = String(raw || '').replace(/\D/g, '');
+  if(d.length === 11 && d[0] === '1') d = d.slice(1);
+  return /^[2-9]\d{9}$/.test(d) ? d : null;
+}
+function fmtPhone(d){ return d && d.length === 10 ? '(' + d.slice(0,3) + ') ' + d.slice(3,6) + '-' + d.slice(6) : (d || ''); }
+function renderRequestCard(){
+  const show = isAdmin || (view() === 'landing' && memberState !== 'member');
+  $('requestInvite').hidden = !show;
+  $('reqAdminNote').hidden = !isAdmin;
+  const done = !isAdmin && lsGet(REQ_KEY) === '1';
+  $('reqForm').hidden = done;
+  $('reqDone').hidden = !done;
+}
+$('reqForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const err = $('reqErr'); err.textContent = '';
+  if($('reqWebsite').value){ lsSet(REQ_KEY, '1'); renderRequestCard(); return; }   // honeypot: bots get the thank-you, nothing is saved
+  const name = $('reqName').value.trim().replace(/\s+/g, ' ');
+  const referrer = $('reqRef').value.trim().replace(/\s+/g, ' ');
+  const phone = normPhone($('reqPhone').value);
+  if(name.length < 2 || name.length > 60){ err.textContent = 'Please enter your name (2 to 60 characters).'; return; }
+  if(referrer.length < 2 || referrer.length > 60){ err.textContent = 'Please tell us who sent you this (2 to 60 characters).'; return; }
+  if(!phone){ err.textContent = 'Please enter a 10-digit US mobile number, like (404) 555-1234.'; return; }
+  if(Date.now() - reqLastAt < REQ_GAP_MS){ err.textContent = 'Please wait a few seconds and try again.'; return; }
+  reqLastAt = Date.now();
+  $('reqSend').disabled = true;
+  try{
+    const u = await ensureSignedIn();   // anonymous; does not make anyone a member
+    await setDoc(doc(db, 'inviteRequests', u.uid), {name:name, phone:phone, referrer:referrer, ts:serverTimestamp(), contacted:false});
+    lsSet(REQ_KEY, '1');
+    renderRequestCard();
+  }catch(e2){
+    console.error('invite request not sent:', e2 && e2.code);   // never log the form values
+    err.textContent = 'Couldn’t send that. Please check your details and try again in a moment.';
+  }finally{ $('reqSend').disabled = false; }
+});
+
+/* =====================================================================
    SCORING
    ===================================================================== */
 function eliminatedSeeds(official){
@@ -1089,7 +1135,7 @@ async function loadAdminData(){
   $('inpDeadline').value = isoET(deadlineMs);
   $('inpOpensAt').value = isoET(opensAtMs);
   $('inpHouseRules').value = houseRulesText; updateHouseCount();
-  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount(); loadSettings(); loadMembers();
+  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount(); loadSettings(); loadMembers(); loadNewRequestCount();
   autoRebuildIfStale();
 }
 /* After lock, make sure the standings exist and were built after the deadline (brackets can't change after that). */
@@ -1149,6 +1195,7 @@ function showInvite(code){
   currentInvite = code || '';
   $('inviteCode').textContent = code || '(none yet: generate one)';
   $('inviteLink').value = code ? inviteUrl(code) : '';
+  if(reqLoaded) drawRequests();   // "Text invite" links need the master link
 }
 async function loadInvite(){
   try{ const s = await getDoc(doc(db, 'secrets', 'invite')); showInvite(s.exists() ? s.data().code : ''); }
@@ -1308,6 +1355,80 @@ $('btnMakeCode').onclick = async function(){
   loadMyCodes();
 };
 $('btnCopyNew').onclick = () => copyTo($('invNewLink').value, 'invMsg');
+
+/* ---- Invite requests (admin): one query on open / Refresh, no live listener ---- */
+let reqRows = [], reqFilter = 'all', reqLoaded = false;
+async function loadNewRequestCount(){   // header badge: one aggregation read
+  try{ $('reqNewCount').textContent = (await getCountFromServer(query(collection(db, 'inviteRequests'), where('contacted', '==', false)))).data().count; }
+  catch(e){ $('reqNewCount').textContent = '?'; }
+}
+async function loadRequests(){
+  $('reqStatus').textContent = 'Loading…';
+  try{
+    const snap = await getDocs(collection(db, 'inviteRequests'));
+    reqRows = snap.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => (tsMs(b.ts)||0) - (tsMs(a.ts)||0));
+    reqLoaded = true;
+  }catch(e){ $('reqStatus').textContent = 'Could not load: ' + errText(e); return; }
+  drawRequests();
+}
+function requestSmsHref(r){
+  if(!currentInvite) return '';
+  const first = (r.name || '').trim().split(/\s+/)[0] || 'there';
+  const body = 'Hey ' + first + ', you’re invited to the College Football Playoff Pool 2026, brought to you by Pig Entertainment. Join here: ' + inviteUrl(currentInvite);
+  return 'sms:+1' + r.phone + '?&body=' + encodeURIComponent(body);   // "?&body=" works on both iPhone and Android
+}
+function drawRequests(flashId){
+  const counts = {}; reqRows.forEach(r => { counts[r.phone] = (counts[r.phone] || 0) + 1; });
+  const newCount = reqRows.filter(r => !r.contacted).length;
+  $('reqNewCount').textContent = newCount;
+  const q = $('reqSearch').value.trim().toLowerCase(), qd = q.replace(/\D/g, '');
+  const list = reqRows
+    .filter(r => reqFilter === 'all' || (reqFilter === 'contacted') === !!r.contacted)
+    .filter(r => !q || (r.name || '').toLowerCase().includes(q) || (r.referrer || '').toLowerCase().includes(q) || (qd && (r.phone || '').includes(qd)));
+  $('reqStatus').textContent = reqRows.length + ' request' + (reqRows.length === 1 ? '' : 's') + ' · ' + newCount + ' new · showing ' + list.length +
+    (currentInvite ? '' : ' · generate the master invite code (Pool settings) to enable Text invite');
+  const tbody = document.querySelector('#reqTable tbody');
+  tbody.innerHTML = list.map(r => {
+    const sms = requestSmsHref(r);
+    return '<tr class="' + (r.contacted ? 'paid' : 'unpaid') + '" data-id="' + esc(r.id) + '"><td>' + esc(r.name) + '</td>' +
+      '<td style="white-space:nowrap;">' + esc(fmtPhone(r.phone)) + (counts[r.phone] > 1 ? '<span class="dup" title="Same number on several requests">x' + counts[r.phone] + '</span>' : '') + '</td>' +
+      '<td>' + esc(r.referrer || '—') + '</td><td>' + (r.ts ? esc(fmtET(r.ts)) : '—') + '</td>' +
+      '<td><label><input type="checkbox" data-contacted="' + esc(r.id) + '"' + (r.contacted ? ' checked' : '') + ' aria-label="Contacted: ' + esc(r.name) + '">' +
+      '<span class="paylbl">' + (r.contacted ? 'Contacted' : 'New') + '</span></label>' + (flashId === r.id ? '<span class="flash">Saved</span>' : '') + '</td>' +
+      '<td style="white-space:nowrap;">' + (sms ? '<a class="btn btn-primary btn-sm" data-sms="' + esc(r.id) + '" href="' + esc(sms) + '">Text invite</a>' : '<button class="btn btn-ghost btn-sm" disabled>Text invite</button>') +
+      ' <button class="btn btn-ghost btn-sm danger" data-reqdel="' + esc(r.id) + '">Delete</button></td></tr>';
+  }).join('');
+  tbody.querySelectorAll('input[data-contacted]').forEach(cb => cb.onchange = async () => {
+    cb.disabled = true;
+    try{ await setDoc(doc(db, 'inviteRequests', cb.dataset.contacted), {contacted:cb.checked}, {merge:true}); }
+    catch(e){ cb.checked = !cb.checked; cb.disabled = false; $('reqStatus').textContent = 'Save failed: ' + errText(e); return; }
+    const r = reqRows.find(x => x.id === cb.dataset.contacted); if(r) r.contacted = cb.checked;
+    drawRequests(cb.dataset.contacted);
+  });
+  tbody.querySelectorAll('button[data-reqdel]').forEach(b => b.onclick = async () => {
+    const r = reqRows.find(x => x.id === b.dataset.reqdel);
+    if(!r || !confirm('Delete the request from ' + r.name + '? This can’t be undone.')) return;
+    try{ await deleteDoc(doc(db, 'inviteRequests', r.id)); }
+    catch(e){ $('reqStatus').textContent = 'Delete failed: ' + errText(e); return; }
+    reqRows = reqRows.filter(x => x.id !== r.id);
+    drawRequests();
+  });
+  if(flashId) setTimeout(() => { const f = tbody.querySelector('tr[data-id="' + CSS.escape(flashId) + '"] .flash'); if(f) f.remove(); }, 1500);
+}
+$('reqBox').addEventListener('toggle', () => { if($('reqBox').open && !reqLoaded) loadRequests(); });
+$('btnReqRefresh').onclick = loadRequests;
+$('reqSearch').addEventListener('input', () => drawRequests());
+document.querySelectorAll('[data-reqf]').forEach(c => c.onclick = () => {
+  reqFilter = c.dataset.reqf;
+  document.querySelectorAll('[data-reqf]').forEach(x => x.classList.toggle('on', x === c));
+  drawRequests();
+});
+$('btnReqCopy').onclick = async () => {
+  const phones = [...new Set(reqRows.map(r => r.phone).filter(Boolean))].map(fmtPhone);
+  if(!phones.length){ $('reqStatus').textContent = 'No phone numbers to copy.'; return; }
+  try{ await navigator.clipboard.writeText(phones.join('\n')); $('reqStatus').textContent = 'Copied ' + phones.length + ' phone number' + (phones.length === 1 ? '' : 's') + ' (duplicates removed).'; }
+  catch(e){ $('reqStatus').textContent = 'Copy failed; your browser blocked clipboard access.'; }
+};
 
 /* ---- Set the field ---- */
 $('btnSaveField').onclick = async function(){

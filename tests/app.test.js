@@ -349,6 +349,85 @@ describe('app against the emulators', () => {
     await live.context().close();
   });
 
+  test('"Want in?" request: visitor sends one, admin sees it (x2 dup), marks contacted, Text invite sms link, deletes; no phone leaks', async () => {
+    await setConfig(env, OPEN, { launch: 3600e3 });
+    const v = await openPage(undefined, { k: null, expect: 'landing' });
+    assert.ok(await v.locator('#requestInvite').isVisible());
+    assert.equal(await text(v, '#reqTitle'), 'Want in? Leave your name and number and Nick will text you.');
+    assert.equal(await text(v, '.reqconsent'), 'By submitting you agree that Nick may text you about this pool. No spam.');
+    await v.fill('#reqName', 'Jamie Fox'); await v.fill('#reqRef', 'Sam Rivera');
+    await v.fill('#reqPhone', '12');
+    await v.click('#reqSend');
+    assert.match(await text(v, '#reqErr'), /10-digit US mobile/);
+    await v.fill('#reqPhone', '+1 (404) 555-1234');
+    await v.click('#reqSend');
+    await waitFor(v, () => !document.getElementById('reqDone').hidden);
+    assert.equal(await text(v, '#reqDone'), "You'll get a text soon.");
+    assert.ok(await v.locator('#reqForm').isHidden());
+    const reqs = await dbDocs('inviteRequests');
+    assert.equal(reqs.length, 1);
+    assert.deepEqual({ name: reqs[0].name, phone: reqs[0].phone, referrer: reqs[0].referrer, contacted: reqs[0].contacted }, { name: 'Jamie Fox', phone: '4045551234', referrer: 'Sam Rivera', contacted: false });
+    assert.equal((await dbDocs('members')).filter(m => m.id === reqs[0].id).length, 0, 'a request does not grant membership');
+    await v.reload(); await waitFor(v, () => document.body.dataset.view === 'landing');
+    assert.ok(await v.locator('#reqDone').isVisible(), 'same browser: still the thank-you, not the form');
+    const html = await v.content();
+    assert.ok(!/4045551234|555-1234|555\D?1234/.test(await v.evaluate(() => document.body.innerText)) && !html.includes('4045551234'), 'no phone in the visitor page');
+    assert.ok(!(await v.evaluate(() => location.href)).includes('555'), 'no phone in the URL');
+    await v.context().close();
+
+    // a bot filling the honeypot gets the thank-you but nothing is stored
+    const bot = await openPage(undefined, { k: null, expect: 'landing' });
+    await bot.fill('#reqName', 'Spam Bot'); await bot.fill('#reqRef', 'Nobody'); await bot.fill('#reqPhone', '4045559999');
+    await bot.evaluate(() => { document.getElementById('reqWebsite').value = 'http://spam.example'; });
+    await bot.click('#reqSend');
+    assert.ok(await bot.locator('#reqDone').isVisible());
+    await bot.context().close();
+    assert.equal((await dbDocs('inviteRequests')).length, 1, 'honeypot submission dropped');
+    // a second visitor with the same phone -> x2 badge for the admin
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'inviteRequests/dupvisitor'), { name: 'Jamie F', phone: '4045551234', referrer: 'Alex', ts: Timestamp.now(), contacted: false }));
+
+    // members don't see the card
+    const m = await openPage(undefined, { expect: 'landing' });
+    assert.ok(await m.locator('#requestInvite').isHidden());
+    assert.ok(!(await m.evaluate(() => document.body.innerText)).includes('555'), 'no phone shown to members');
+    await m.context().close();
+
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.getElementById('reqNewCount').textContent === '2');
+    await waitFor(a, () => document.getElementById('inviteCode').textContent.length > 3);
+    await a.click('#reqBox summary');
+    await waitFor(a, () => document.querySelectorAll('#reqTable tbody tr').length === 2);
+    const row = a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' });
+    assert.match(await row.textContent(), /\(404\) 555-1234x2.*Sam Rivera/s);
+    const href = await row.locator('a[data-sms]').getAttribute('href');
+    assert.match(href, /^sms:\+14045551234\?&body=/);
+    const body = decodeURIComponent(href.split('?&body=')[1]);
+    assert.equal(body, 'Hey Jamie, you’re invited to the College Football Playoff Pool 2026, brought to you by Pig Entertainment. Join here: http://localhost:5055/?k=' + INVITE);
+    assert.ok(!body.includes('Sam Rivera'), '"Sent by" is not in the text');
+    await a.fill('#reqSearch', 'alex');
+    assert.equal(await a.locator('#reqTable tbody tr').count(), 1);
+    await a.fill('#reqSearch', '');
+    await row.locator('input[data-contacted]').check();
+    await waitFor(a, () => /Saved/.test(document.querySelector('#reqTable tbody').textContent));
+    assert.equal((await dbDocs('inviteRequests')).find(r => r.name === 'Jamie Fox').contacted, true);
+    assert.equal(await text(a, '#reqNewCount'), '1');
+    await a.click('[data-reqf="new"]');
+    assert.equal(await a.locator('#reqTable tbody tr').count(), 1);
+    await a.click('[data-reqf="contacted"]');
+    assert.equal(await a.locator('#reqTable tbody tr').count(), 1);
+    await a.click('[data-reqf="all"]');
+    await a.click('#btnReqCopy');
+    await waitFor(a, () => /Copied 1 phone number/.test(document.getElementById('reqStatus').textContent));
+    assert.equal(await a.evaluate(() => navigator.clipboard.readText()), '(404) 555-1234');
+    await a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' }).locator('button[data-reqdel]').click();
+    await waitFor(a, () => document.querySelectorAll('#reqTable tbody tr').length === 1);
+    assert.equal((await dbDocs('inviteRequests')).length, 1);
+    await a.context().close();
+    await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), 'inviteRequests/dupvisitor')));
+  });
+
   test('no code = landing only (even after launch); a wrong code is refused and not remembered', async () => {
     await setConfig(env, OPEN);
     const before = (await dbDocs('members')).length;

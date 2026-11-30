@@ -123,6 +123,21 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // inviteRequests/{uid} { name, phone, referrer, ts, contacted }: "Want in?" requests from the public page.
+    // Anyone signed in (anonymous is fine) may create ONE, under their own uid. Only the admin can read, update or delete.
+    // Phone numbers are personal data: no one else can ever read this collection.
+    match /inviteRequests/{uid} {
+      allow read, update, delete: if isAdmin();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name','phone','referrer','ts','contacted'])
+        && request.resource.data.keys().hasAll(['name','phone','referrer','ts','contacted'])
+        && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60
+        && request.resource.data.referrer is string && request.resource.data.referrer.size() >= 2 && request.resource.data.referrer.size() <= 60
+        && request.resource.data.phone is string && request.resource.data.phone.matches('^[2-9][0-9]{9}$')
+        && request.resource.data.ts == request.time
+        && request.resource.data.contacted == false;
+    }
+
     // leaderboard/{main,p2,...}: standings computed in the admin's browser. Members read after lock; admin always.
     match /leaderboard/{page} {
       allow read: if isAdmin() || (locked() && isMember());

@@ -512,6 +512,46 @@ describe('early joining: before opensAt', () => {
   });
 });
 
+describe('invite requests (public "Want in?" form)', () => {
+  const req = (over = {}) => ({ name: 'Jamie Fox', phone: '4045551234', referrer: 'Nick', ts: serverTimestamp(), contacted: false, ...over });
+  test('a signed-in visitor (anonymous) can create exactly one valid request under their own uid', async () => {
+    const v = authed('v1');
+    await assertSucceeds(setDoc(doc(v, 'inviteRequests/v1'), req()));
+    await assertFails(setDoc(doc(v, 'inviteRequests/v1'), req({ name: 'Second Try' })));   // no overwrite / update
+    await assertFails(setDoc(doc(v, 'inviteRequests/v2'), req()));                          // someone else's id
+    await assertFails(setDoc(doc(nobody(), 'inviteRequests/x'), req()));                    // not signed in
+  });
+  test('strict validation: keys, lengths, phone format, server ts, contacted=false', async () => {
+    const v = authed('v1'), r = doc(v, 'inviteRequests/v1');
+    await assertFails(setDoc(r, req({ website: 'http://spam' })));           // honeypot / extra field
+    await assertFails(setDoc(r, req({ admin: true })));
+    const { referrer, ...noRef } = req(); await assertFails(setDoc(r, noRef));
+    for (const name of ['J', 'x'.repeat(61), 42]) await assertFails(setDoc(r, req({ name })));
+    for (const referrer of ['N', 'x'.repeat(61), null]) await assertFails(setDoc(r, req({ referrer })));
+    for (const phone of ['(404) 555-1234', '404555123', '40455512345', '14045551234', '1045551234', '40455512AB', 4045551234])
+      await assertFails(setDoc(r, req({ phone })));
+    await assertFails(setDoc(r, req({ ts: Timestamp.now() })));
+    await assertFails(setDoc(r, req({ contacted: true })));
+    await assertSucceeds(setDoc(r, req()));
+  });
+  test('nobody but the admin can read, list, update or delete (not the author, members, outsiders, other Google accounts)', async () => {
+    await assertSucceeds(setDoc(doc(authed('v1'), 'inviteRequests/v1'), req()));
+    for (const db of [authed('v1'), await member('m1'), outsider('o9'), otherGoogle(), nobody()]) {
+      await assertFails(getDoc(doc(db, 'inviteRequests/v1')));
+      await assertFails(getDocs(collection(db, 'inviteRequests')));
+      await assertFails(getDocs(query(collection(db, 'inviteRequests'), where('phone', '==', '4045551234'))));
+      await assertFails(updateDoc(doc(db, 'inviteRequests/v1'), { contacted: true }));
+      await assertFails(deleteDoc(doc(db, 'inviteRequests/v1')));
+    }
+  });
+  test('the admin reads, lists, marks contacted and deletes', async () => {
+    await assertSucceeds(setDoc(doc(authed('v1'), 'inviteRequests/v1'), req()));
+    await assertSucceeds(getDocs(collection(admin(), 'inviteRequests')));
+    await assertSucceeds(updateDoc(doc(admin(), 'inviteRequests/v1'), { contacted: true }));
+    await assertSucceeds(deleteDoc(doc(admin(), 'inviteRequests/v1')));
+  });
+});
+
 describe('leaderboard summary', () => {
   const row = { id: 'b1', name: 'Pat', bracketName: 'Chalk', champion: 'Team 1', pts: 4, max: 28, tiebreak: 54 };
   test('only the admin can write it (members, outsiders, other Google accounts, signed-out: denied)', async () => {
