@@ -13,7 +13,7 @@ const DEFAULT_OPENS_AT = '2026-12-06T12:00:00-05:00'; // countdown target until 
 const PTS = { R1:1, QF:2, SF:4, F:8 };         // points per correct game, by round
 const MAX_BRACKETS = 5;                        // brackets one Venmo account may enter (rules allow slot 1-5)
 const ENTRY_FEE = 20;                          // $ per bracket — only shown in the Admin payments table, never on public pages
-const CHAT_LIMIT = 25, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;
+const CHAT_LIMIT = 10, CHAT_LIMIT_ADMIN = 50, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;   // members see the newest 10; the admin 50 (moderation)
 
 /* Firebase web config — public by design; security comes from firestore.rules. */
 const firebaseConfig = {
@@ -371,6 +371,7 @@ function onStateChange(){
     renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
     updateProgress();
     renderLbPanel();
+    syncChatListener();
     renderChat();
   }
   lastPhase = p;
@@ -498,7 +499,7 @@ function unmountLive(){
   if(paneIO){ paneIO.disconnect(); paneIO = null; }
   ['leaderboard','trashtalk','mybracket'].forEach(id => { const el = $(id); if(el) navIO.unobserve(el); onScreen.delete(id); });
   $('liveMount').innerHTML = '';
-  mounted = false; lbInView = false; chatInView = false;
+  mounted = false; lbInView = false; chatOpen = false;
   chatDocs = null; chatFirstPaint = true; lbMeta = null; lbPages = {}; lbEntries = [];
   bracketPickEl = chatList = chatAuthorEl = chatTextEl = null;
 }
@@ -546,6 +547,8 @@ function wireLive(){
 
   // Trash Talk
   chatList = $('chatList'); chatAuthorEl = $('chatAuthor'); chatTextEl = $('chatText');
+  chatList.addEventListener('click', e => { if(e.target.closest('#btnShowChat')) setChatOpen(true); });
+  $('btnHideChat').onclick = () => setChatOpen(false);
   chatList.addEventListener('click', async e => {
     const btn = e.target.closest('.cm-del');
     if(!btn || !isAdmin) return;
@@ -569,9 +572,10 @@ function wireLive(){
   // Listeners attach only while their panel is on screen and the tab is visible
   paneIO = new IntersectionObserver(entries => entries.forEach(en => {
     if(en.target.id === 'leaderboard'){ lbInView = en.isIntersecting; syncLeaderboardListener(); }
-    else { chatInView = en.isIntersecting; syncChatListener(); }
+    // Trash Talk is not tied to scrolling: it loads only after a tap on "Show Trash Talk" (see chatOpen).
   }));
-  paneIO.observe($('leaderboard')); paneIO.observe($('trashtalk'));
+  paneIO.observe($('leaderboard'));
+  if(isAdmin) setChatOpen(true);
   ['leaderboard','trashtalk','mybracket'].forEach(id => navIO.observe($(id)));
 }
 
@@ -872,16 +876,18 @@ async function rebuildWithMessage(){
 }
 
 /* =====================================================================
-   TRASH TALK — newest CHAT_LIMIT (25) messages, live only while the panel is on screen
+   TRASH TALK — loads only after a tap on "Show Trash Talk" (the admin's opens by itself),
+   then stays live only while it is open and the page is visible. Members get the newest 10.
    ===================================================================== */
-let chatDocs = null, chatUnsub = null, chatInView = false, lastSentAt = 0, chatFirstPaint = true;
+let chatDocs = null, chatUnsub = null, chatOpen = false, lastSentAt = 0, chatFirstPaint = true;
 const AUTHOR_KEY = 'cfp:chatAuthor';
 
 function syncChatListener(){
-  const want = mounted && chatInView && !document.hidden;
+  if(mounted && isAdmin && !chatOpen) setChatOpen(true, false);   // the admin keeps the full chat open
+  const want = mounted && chatOpen && !document.hidden;
   if(want && !chatUnsub){
     $('chatStatus').textContent = ''; $('chatErr').textContent = '';
-    chatUnsub = onSnapshot(query(collection(db, 'chat'), orderBy('ts', 'desc'), limit(CHAT_LIMIT)), snap => {
+    chatUnsub = onSnapshot(query(collection(db, 'chat'), orderBy('ts', 'desc'), limit(isAdmin ? CHAT_LIMIT_ADMIN : CHAT_LIMIT)), snap => {
       chatDocs = snap.docs.map(d => ({id:d.id, ...d.data({serverTimestamps:'estimate'})})).reverse();
       renderChat();
     }, e => {
@@ -901,8 +907,24 @@ function rankLookup(){   // decorative: exact bracket-name / entrant-name match,
   lbEntries.forEach((e, i) => [e.bracketName, e.name].forEach(n => { if(n && !map.has(n)) map.set(n, i+1); }));
   return map;
 }
+function setChatOpen(open, sync = true){
+  chatOpen = open;
+  if(mounted){
+    $('chatCompose').hidden = !open;
+    $('trashtalk').classList.toggle('chat-closed', !open);
+    $('btnHideChat').hidden = !open || isAdmin;
+    if(!open){
+      chatDocs = null; chatFirstPaint = true;
+      chatList.innerHTML = '<div class="chat-empty" id="chatGate"><button class="btn btn-primary" id="btnShowChat">Show Trash Talk</button>' +
+        '<div class="small" style="margin-top:8px;">Loads the latest messages and keeps them live while it’s open.</div></div>';
+    } else if(!chatDocs){
+      chatList.innerHTML = '<div class="chat-empty">Loading the trash talk…</div>';
+    }
+  }
+  if(sync) syncChatListener();
+}
 function renderChat(){
-  if(!chatDocs || !mounted) return;
+  if(!chatDocs || !mounted || !chatOpen) return;
   const atBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 60;
   if(!chatDocs.length){
     chatList.innerHTML = '<div class="chat-empty">No trash talk yet. Say something.</div>';

@@ -230,6 +230,8 @@
     .adminpreview{ margin:12px 12px 0; }
     #leaderboard.pane{ height:auto; min-height:0; max-height:70vh; }
     #trashtalk.pane{ height:65vh; min-height:400px; }
+    #trashtalk.pane.chat-closed{ height:auto; min-height:0; }
+    #trashtalk.chat-closed .pane-body{ padding:22px 16px; }
     .secwrap{ padding:0; margin-top:36px; }
     .entrybar, .actionbar, .panelwrap, .banner{ padding-left:16px; padding-right:16px; max-width:none; width:100%; }
     .banner{ width:auto; margin-left:16px; margin-right:16px; }
@@ -365,10 +367,15 @@
   </section>
 
   <!-- ============ TRASH TALK ============ -->
-  <section id="trashtalk" class="pane">
-    <div class="pane-head"><h2>Trash <span>Talk</span></h2><span class="small" id="chatStatus"></span></div>
-    <div class="pane-body chat-list" id="chatList"><div class="chat-empty">Loading the trash talk…</div></div>
-    <div class="chat-compose">
+  <section id="trashtalk" class="pane chat-closed">
+    <div class="pane-head"><h2>Trash <span>Talk</span></h2><span class="small" id="chatStatus"></span><button class="btn btn-ghost btn-sm" id="btnHideChat" hidden>Hide</button></div>
+    <div class="pane-body chat-list" id="chatList">
+      <div class="chat-empty" id="chatGate">
+        <button class="btn btn-primary" id="btnShowChat">Show Trash Talk</button>
+        <div class="small" style="margin-top:8px;">Loads the latest messages and keeps them live while it’s open.</div>
+      </div>
+    </div>
+    <div class="chat-compose" id="chatCompose" hidden>
       <label class="chat-as">Posting as <input id="chatAuthor" maxlength="40" placeholder="your name"></label>
       <form class="chat-form" id="chatForm" autocomplete="off">
         <input id="chatText" maxlength="280" placeholder="Talk your trash…" aria-label="Message">

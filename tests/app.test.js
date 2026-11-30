@@ -145,6 +145,14 @@ describe('app against the emulators', () => {
   test('chat: send, escape, throttle, ignore empty, rank badge after lock', async () => {
     const page = await openPage();
     await waitFor(page, () => document.querySelectorAll('#lbTable tbody tr').length === 2);
+    // Trash Talk does not load until tapped: no messages, no compose box, and no listener yet
+    assert.ok(await page.locator('#btnShowChat').isVisible());
+    assert.ok(!(await page.locator('#chatCompose').isVisible()));
+    await page.locator('#trashtalk').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#chatList .cm').count(), 0, 'scrolling alone does not load chat');
+    await page.click('#btnShowChat');
+    assert.ok(await page.locator('#chatCompose').isVisible());
     await page.fill('#chatAuthor', 'Upset Special'); await page.locator('#chatAuthor').dispatchEvent('change');
     const evil = '<b>hi</b> & <img src=x onerror=alert(1)>';
     await page.fill('#chatText', evil);
@@ -456,5 +464,30 @@ describe('app against the emulators', () => {
     assert.ok(await m.locator('#btnMakeCode').isDisabled());
     await admin.uncheck('#chkInvitesPaused'); await admin.click('#btnSaveSettings');
     await Promise.all([m.context().close(), admin.context().close()]);
+  });
+
+  test('Trash Talk: members get the newest 10 after tapping; Hide detaches; the admin sees up to 50 without tapping', async () => {
+    await setConfig(env, OPEN);
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (let i = 0; i < 30; i++) await setDoc(doc(d, 'chat', 'bulk' + String(i).padStart(2, '0')), { author: 'Bot', text: 'message ' + i, ts: Timestamp.fromMillis(Date.now() - (30 - i) * 1000) });
+    });
+    const m = await openPage();
+    assert.equal(await m.locator('#chatList .cm').count(), 0);
+    await m.click('#btnShowChat');
+    await waitFor(m, () => document.querySelectorAll('#chatList .cm').length === 10);
+    const texts = await m.locator('#chatList .cm-x').allTextContents();
+    assert.equal(texts[texts.length - 1], 'message 29', 'newest at the bottom');
+    assert.equal(texts[0], 'message 20');
+    await m.click('#btnHideChat');
+    assert.ok(await m.locator('#btnShowChat').isVisible());
+    assert.equal(await m.locator('#chatList .cm').count(), 0);
+    await m.context().close();
+
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.querySelectorAll('#chatList .cm').length >= 30);
+    assert.ok(!(await a.locator('#btnHideChat').isVisible()), 'the admin chat stays open');
+    await a.context().close();
   });
 });
