@@ -83,6 +83,14 @@ Two ways in, both enforced by `firestore.rules`:
 
 **Download / Print PDF** (My Bracket, and on any bracket opened from the leaderboard after lock) opens the browser's print dialog with only that bracket on one landscape page. Choose *Save as PDF*. **Print all my brackets** prints one per page. Correct/wrong picks are marked ✓/✗ (not colour only). Before lock, members can only print brackets they loaded with Find My Brackets.
 
+## "Want in?" invite requests
+
+- The countdown page shows visitors without an invite a **Want in?** card (name, who sent them, mobile number). It does **not** grant access; it only tells the organizer who to text.
+- Requests are stored in Firestore `inviteRequests/{anonymous uid}` as `{name, phone (10 digits), referrer, ts, contacted}`. There's one per browser. Only the admin can read, update or delete them, and nobody else can ever read them.
+- **Admin → Invite requests** lists them with Text invite (`sms:` link with the master invite link), Mark contacted, Delete, filters, search and Copy all phone numbers.
+- **To delete personal data:** use the row's **Delete** button, or delete documents in Firebase Console → Firestore → `inviteRequests`.
+- Nothing is sent anywhere automatically (no webhooks, SMS or email). Phone numbers never go into the leaderboard, chat, URLs or logs.
+
 ## How the admin works
 
 - Scroll to the bottom (or tap **Admin**) → **Admin sign-in** with Google as `nickydollars@gmail.com`. The rules only accept that verified email.

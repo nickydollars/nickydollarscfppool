@@ -96,6 +96,18 @@
   .potline{ font-family:'Oswald',sans-serif; letter-spacing:.04em; font-size:15px; color:var(--gold-bright); margin:0 0 8px; }
   .printbox{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .printhint{ color:rgba(246,243,234,.55); }
+  .reqcard{ max-width:620px; margin:22px auto 0; padding:16px 18px; background:rgba(255,255,255,0.05); border:1px solid var(--line); border-radius:14px; position:relative; }
+  .reqtitle{ font-family:'Oswald',sans-serif; font-size:18px; letter-spacing:.02em; margin:0 0 12px; color:var(--chalk); font-weight:600; }
+  .reqgrid{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin-bottom:10px; }
+  .reqfield span{ display:block; font-family:'Oswald',sans-serif; text-transform:uppercase; letter-spacing:.05em; font-size:11.5px; color:var(--gold-bright); margin-bottom:4px; }
+  .reqfield input{ width:100%; padding:11px 12px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,0.06); color:var(--chalk); font-size:16px; font-family:'Inter',sans-serif; }
+  .reqfield input:focus{ outline:2px solid var(--gold-bright); }
+  .reqconsent{ margin-top:8px; } .reqerr{ color:#ff9b8a; margin-top:6px; min-height:16px; }
+  .reqdone{ font-family:'Oswald',sans-serif; font-size:20px; color:#7ee0a8; text-align:center; padding:8px 0; }
+  .hp{ position:absolute !important; left:-10000px !important; width:1px; height:1px; overflow:hidden; }
+  .reqsum{ cursor:pointer; list-style:none; } .reqsum::-webkit-details-marker{ display:none; }
+  .reqsum .sec{ font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:14px; color:var(--gold-bright); letter-spacing:.06em; }
+  .dup{ display:inline-block; margin-left:6px; background:#ff9b8a; color:var(--navy); border-radius:8px; padding:0 6px; font-size:11px; font-weight:700; }
   .btn.danger{ color:#ff9b8a; border-color:rgba(255,155,138,.5); }
   .banner{ max-width:680px; margin:20px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
     background:rgba(240,192,64,0.12); border:1px solid rgba(240,192,64,0.45); color:var(--gold-bright); }
@@ -242,6 +254,8 @@
     .rules-body{ grid-template-columns:1fr; gap:10px; }
     .setgrid{ grid-template-columns:1fr; }
     .paystats{ grid-template-columns:repeat(2, minmax(0,1fr)); }
+    .reqgrid{ grid-template-columns:1fr; }
+    .reqcard{ margin:18px 12px 0; }
     .landing{ padding:0 12px; }
     .adminpreview{ margin:12px 12px 0; }
     #leaderboard.pane{ height:auto; min-height:0; max-height:70vh; }
@@ -332,6 +346,24 @@
 
 <!-- Landing: countdown / "field being announced" / invite-only message. Shown whenever the live site isn't. -->
 <section id="landing" class="landing" hidden aria-live="polite"></section>
+
+<!-- "Want in?" request card: visitors without an invite (and the admin, as a preview). Does NOT grant access. -->
+<section id="requestInvite" class="reqcard" hidden aria-labelledby="reqTitle">
+  <div class="adminnote" id="reqAdminNote" hidden>Admin preview: visitors without an invite see this card.</div>
+  <h3 class="reqtitle" id="reqTitle">Want in? Leave your name and number and Nick will text you.</h3>
+  <form id="reqForm" novalidate>
+    <div class="reqgrid">
+      <label class="reqfield"><span>Name</span><input id="reqName" maxlength="60" autocomplete="name" required></label>
+      <label class="reqfield"><span>Who sent you this?</span><input id="reqRef" maxlength="60" placeholder="e.g. a friend’s name" required></label>
+      <label class="reqfield"><span>Mobile phone</span><input id="reqPhone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="(404) 555-1234" required></label>
+    </div>
+    <div class="hp" aria-hidden="true"><label>Website <input id="reqWebsite" tabindex="-1" autocomplete="off"></label></div>
+    <button class="btn btn-primary" id="reqSend" type="submit">Send</button>
+    <div class="small reqconsent">By submitting you agree that Nick may text you about this pool. No spam.</div>
+    <div class="small reqerr" id="reqErr" role="alert"></div>
+  </form>
+  <div class="reqdone" id="reqDone" hidden>You'll get a text soon.</div>
+</section>
 
 <div class="banner" id="statusBanner">Loading…</div>
 
@@ -556,6 +588,25 @@
         <thead><tr><th>Member</th><th>Invited by</th><th>Joined</th><th>Codes made</th><th>Codes used</th><th></th></tr></thead>
         <tbody></tbody>
       </table></div>
+    </div>
+
+    <div class="panelwrap">
+      <details id="reqBox">
+        <summary class="reqsum"><span class="sec">Invite requests</span> <span class="pill" id="reqNewCount">…</span> <span class="small">new</span></summary>
+        <div class="setrow" style="margin:10px 0 6px;">
+          <div class="chips" role="group" aria-label="Filter requests">
+            <button class="chip on" data-reqf="all">All</button><button class="chip" data-reqf="new">New</button><button class="chip" data-reqf="contacted">Contacted</button>
+          </div>
+          <input id="reqSearch" type="search" placeholder="Search name, sent by, phone" aria-label="Search invite requests" style="max-width:240px;">
+          <button class="btn btn-ghost btn-sm" id="btnReqRefresh">Refresh</button>
+          <button class="btn btn-ghost btn-sm" id="btnReqCopy">Copy all phone numbers</button>
+        </div>
+        <div class="small" id="reqStatus">Opens with one read of all requests. They don’t update live; press Refresh.</div>
+        <div class="tablewrap"><table class="log paytable" id="reqTable">
+          <thead><tr><th>Name</th><th>Phone</th><th>Sent by</th><th>Submitted</th><th>Status</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </details>
     </div>
 
     <div class="panelwrap">
