@@ -122,7 +122,7 @@ describe('app against the emulators', () => {
     await rebuildAsAdmin();
     const lb = (await dbDocs('leaderboard')).find(d => d.id === 'main');
     assert.equal(lb.rows.length, 2);
-    assert.deepEqual(Object.keys(lb.rows[0]).sort(), ['bracketName', 'champion', 'id', 'max', 'name', 'pts', 'slot', 'tiebreak']);
+    assert.deepEqual(Object.keys(lb.rows[0]).sort(), ['bracketName', 'champion', 'id', 'max', 'name', 'pts', 'rank', 'slot', 'tiebreak', 'tied']);
     assert.equal(lb.rows[0].pts, 4); assert.equal(lb.rows[1].pts, 0);
     const page = await openPage();
     assert.match(await text(page, '#statusBanner'), /Entries are closed/);
@@ -295,7 +295,8 @@ describe('app against the emulators', () => {
     assert.deepEqual(pts, [
       ['First Round', '1', '4', '4'], ['Quarterfinals', '2', '4', '8'], ['Semifinals', '4', '2', '8'],
       ['National Championship', '8', '1', '8'], ['Perfect bracket', '', '11', '28']]);
-    assert.match(await text(page, '#rulesBody'), /closest to the actual total wins, whether it was over or under/);
+    assert.match(await text(page, '#rulesBody'), /closest guess without going over wins, like on The Price Is Right/);
+    assert.match(await text(page, '#rulesBody'), /still a tie, those brackets share the prize/);
     assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /\$|venmo|buy-in|payout/i, 'landing never mentions money');
     await page.context().close();
   });
@@ -394,6 +395,46 @@ describe('app against the emulators', () => {
     assert.deepEqual(cfgIds, ['launch', 'rules'], 'config/main deleted, launch + rules kept');
     assert.equal((await dbDocs('official')).length, 0);
     await page.context().close();
+  });
+
+  test('tiebreaker: closest WITHOUT going over wins; exact ties share the place (T2); all-over falls back to closest', async () => {
+    let saved;   // park the other tests' brackets, run on a clean set, then put them back
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      saved = (await getDocs(collection(d, 'brackets'))).docs.map(x => ({ id: x.id, data: x.data() }));
+      for (const b of saved) await deleteDoc(doc(d, 'brackets', b.id));
+    });
+    const p = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
+    const seedTb = async list => env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (const b of (await getDocs(collection(d, 'brackets'))).docs) await deleteDoc(b.ref);
+      for (const [name, tb] of list) await setDoc(doc(d, 'brackets', 'tb' + name), { name, slot: 1, picks: p, tiebreak: tb, ts: Timestamp.now() });
+    });
+    await setConfig(env, LOCKED);
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'official/main'), { picks: { r89: 8 }, finalTotal: 52, updatedAt: Timestamp.now() }));
+    // Final total 52. Everyone has the same points.
+    await seedTb([['Over1', 53], ['Under2', 50], ['UnderA', 48], ['UnderB', 48], ['Over8', 60], ['Exact', 52]]);
+    await rebuildAsAdmin();
+    const rows = (await dbDocs('leaderboard')).find(d => d.id === 'main').rows.map(r => [r.name, r.rank, r.tied]);
+    assert.deepEqual(rows, [['Exact', 1, false], ['Under2', 2, false], ['UnderA', 3, true], ['UnderB', 3, true], ['Over1', 5, false], ['Over8', 6, false]],
+      'at/under beats over (53 is 1 away but over, so it loses to 48); 48 and 48 share 3rd');
+    const m = await openPage();
+    await waitFor(m, () => document.querySelectorAll('#lbTable tbody tr').length === 6);
+    const shown = await m.evaluate(() => [...document.querySelectorAll('#lbTable tbody tr')].map(tr => tr.cells[0].textContent + ' ' + tr.querySelector('.lb-name').textContent));
+    assert.deepEqual(shown, ['1 Exact', '2 Under2', 'T3 UnderA', 'T3 UnderB', '5 Over1', '6 Over8']);
+    await m.context().close();
+
+    // Everyone tied went over: the closest over still wins; identical guesses share.
+    await seedTb([['OverFar', 70], ['OverNear', 55], ['OverNear2', 55]]);
+    await rebuildAsAdmin();
+    assert.deepEqual((await dbDocs('leaderboard')).find(d => d.id === 'main').rows.map(r => [r.name, r.rank]), [['OverNear', 1], ['OverNear2', 1], ['OverFar', 3]]);
+
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (const b of (await getDocs(collection(d, 'brackets'))).docs) await deleteDoc(b.ref);
+      for (const b of saved) await setDoc(doc(d, 'brackets', b.id), b.data);
+      await setDoc(doc(d, 'official/main'), { picks: {}, finalTotal: null, updatedAt: Timestamp.now() });
+    });
   });
 
   test('Rules & Scoring starts closed on phones and open on desktop', async () => {
