@@ -1,4 +1,6 @@
-# Nicky Dollars' College Football Playoff Pool
+# College Football Playoff Pool
+
+*Brought to you by Pig Entertainment.*
 
 A 12-team CFP bracket pool with a live leaderboard and a Trash Talk chat.
 
