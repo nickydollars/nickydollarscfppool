@@ -1,0 +1,14 @@
+{
+  "name": "cfppool-tests",
+  "private": true,
+  "type": "module",
+  "description": "Rules + app tests against the Firebase emulators. The deployed site has no build step and does not use this folder.",
+  "scripts": {
+    "test": "PATH=/opt/homebrew/opt/openjdk@21/bin:$PATH firebase emulators:exec --only firestore,auth --project demo-cfppool --config ../firebase.emulators.json 'node --test rules.test.js && node --test app.test.js'"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.4.0",
+    "playwright": "^1.49.1"
+  }
+}
