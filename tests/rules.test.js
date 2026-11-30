@@ -165,6 +165,22 @@ describe('launch time (config/launch.opensAt)', () => {
   });
 });
 
+describe('picks open only when the launch time has passed AND the field is saved', () => {
+  test('launch passed but no field: no bracket or payment writes; field saved: allowed; deadline still closes', async () => {
+    await setLaunch(-60e3);                                     // launch time passed, config/main not saved yet
+    const db = await member();
+    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket()));
+    await assertFails(setDoc(doc(db, 'payments/b1'), payment()));
+    await setConfig(OPEN);                                      // the admin presses Save Field
+    await assertSucceeds(setDoc(doc(db, 'brackets/b1'), bracket()));
+    await assertSucceeds(setDoc(doc(db, 'payments/b1'), payment()));
+    await setLaunch(3600e3);                                    // field saved but launch time in the future: still closed
+    await assertFails(setDoc(doc(db, 'brackets/b2'), bracket({ slot: 2 })));
+    await setLaunch(-60e3); await setConfig(LOCKED);            // after the deadline: closed again
+    await assertFails(setDoc(doc(db, 'brackets/b3'), bracket({ slot: 3 })));
+  });
+});
+
 describe('invite + members', () => {
   test('joining with the current code works; wrong code, no invite, other uid, extra keys, bad ts are denied', async () => {
     const db = authed('new1');

@@ -34,6 +34,7 @@ if(USE_EMULATOR){
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', {disableWarnings:true});
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
 }
+import { SCHOOLS, findSchool, contrastText } from '/colors.js';
 window.__cfpBooted = true;
 
 const ROUND_META = {
@@ -160,7 +161,7 @@ function teamBtnHTML(matchId, seed, slot, picked, editable, state){
   const cls = 'teambtn' + (picked?' picked':'') + (editable?'':' ro') + (state?(' '+state):'');
   const bye = (slot && slot.seed && slot.seed <= 4) ? '<span class="bye">BYE</span>' : '';
   return '<button class="' + cls + '" ' + (editable?'':'disabled ') + 'data-match="' + matchId + '" data-team="' + seed + '">' +
-    '<span class="seed">' + seed + '</span><span class="dot" style="background:' + esc(t.color) + '"></span>' +
+    '<span class="seed" style="background:' + esc(t.color) + ';color:' + contrastText(t.color) + '">' + seed + '</span><span class="dot" style="background:' + esc(t.color) + '"></span>' +
     '<span class="nm">' + esc(t.name) + '</span>' + bye + '</button>';
 }
 
@@ -442,7 +443,8 @@ function renderLanding(){
     html += '<div class="cd-label">Entries open in</div><div class="cd" id="cdBoxes" role="timer" aria-label="Time until entries open"></div>' +
       '<div class="small" id="cdWhen">' + esc(fmtET(opensAtMs)) + '</div>';
   } else if(p === 'announcing'){
-    html += '<div class="land-msg">The field is being announced. Check back in a few minutes.</div>';
+    html += youreIn ? '<div class="land-msg" id="announcingMsg">The 12 teams are being announced. Check back in a few minutes.</div>'
+                    : '<div class="land-msg" id="announcingMsg">The field is being announced. Check back in a few minutes.</div>';
   } else if(memberState === 'checking'){
     html = '<div class="land-msg">Checking your invite…</div>';
   }
@@ -451,7 +453,7 @@ function renderLanding(){
   else if(memberState === 'bad' && badInviteKind === 'member'){ note = 'This invite code was already used or is no longer valid. This pool is invite-only: ask the person who invited you for a new link.'; warn = true; }
   else if(memberState === 'bad' || ((p === 'live' || p === 'locked') && memberState === 'none')){ note = 'This pool is invite-only. Use the link you were texted.'; warn = memberState === 'bad'; }
   else if(memberState === 'member' && p === 'prelaunch'){ note = 'You’re in. The bracket opens ' + fmtLaunch(opensAtMs) + '. Invite friends below.'; }
-  else if(memberState === 'member'){ note = 'You’re in. The bracket opens as soon as the field is saved. Invite friends below.'; }
+  else if(memberState === 'member'){ note = 'The bracket opens as soon as the teams are entered. Invite friends below.'; }
   else if(memberState !== 'checking'){ note = 'Invite-only. Entries open when the field is announced.'; }
   el.innerHTML = html + (note ? '<div class="land-note' + (warn ? ' warn' : '') + '" id="landNote">' + esc(note) + '</div>' : '');
   updateLandingCountdown();
@@ -1113,11 +1115,61 @@ const bracketAdminEl = $('bracketAdmin');
 renderBracket(bracketAdminEl, officialPicks, {editable:true});
 
 function buildCfgRows(){
-  $('cfgRows').innerHTML = TEAMS.map(t =>
-    '<div class="cfgrow"><div class="sd">#' + t.seed + '</div>' +
-    '<input type="text" data-seed="' + t.seed + '" value="' + esc(fieldSet ? t.name : '') + '" placeholder="Team for seed ' + t.seed + '">' +
-    '<input type="color" data-color="' + t.seed + '" value="' + esc(t.color || '#9aa3b2') + '"></div>').join('');
+  $('cfgRows').innerHTML = TEAMS.map(t => {
+    const c = (t.color || '#9aa3b2').toUpperCase();
+    return '<div class="cfgrow"><div class="sd">#' + t.seed + '</div>' +
+      '<input type="text" data-seed="' + t.seed + '" value="' + esc(fieldSet ? t.name : '') + '" placeholder="Team for seed ' + t.seed + '" aria-label="Seed ' + t.seed + ' team">' +
+      '<input type="color" data-color="' + t.seed + '" value="' + esc(c) + '" aria-label="Seed ' + t.seed + ' color">' +
+      '<input type="text" class="hexin" data-hex="' + t.seed + '" value="' + esc(c) + '" maxlength="7" aria-label="Seed ' + t.seed + ' color hex">' +
+      '<span class="cfgmatch small" data-match="' + t.seed + '"></span></div>';
+  }).join('');
+  for(let s = 1; s <= 12; s++){
+    const nameEl = document.querySelector('input[data-seed="' + s + '"]'), pick = document.querySelector('input[data-color="' + s + '"]'), hex = document.querySelector('input[data-hex="' + s + '"]');
+    nameEl.addEventListener('change', () => autoColor(s));
+    pick.addEventListener('input', () => { hex.value = pick.value.toUpperCase(); pick.dataset.manual = '1'; });
+    hex.addEventListener('change', () => {
+      let v = hex.value.trim(); if(v && v[0] !== '#') v = '#' + v;
+      if(/^#[0-9a-f]{6}$/i.test(v)){ pick.value = v.toLowerCase(); hex.value = v.toUpperCase(); pick.dataset.manual = '1'; }
+      else hex.value = pick.value.toUpperCase();
+    });
+  }
 }
+/* Fill a seed's colour from the school table, unless it was set by hand. */
+function autoColor(seed, force){
+  const nameEl = document.querySelector('input[data-seed="' + seed + '"]'), pick = document.querySelector('input[data-color="' + seed + '"]');
+  const hex = document.querySelector('input[data-hex="' + seed + '"]'), tag = document.querySelector('[data-match="' + seed + '"]');
+  const sch = findSchool(nameEl.value);
+  tag.textContent = !nameEl.value.trim() ? '' : (sch ? '' : 'no color match: pick by hand');
+  if(sch && (force || !pick.dataset.manual)){ pick.value = sch.color.toLowerCase(); hex.value = sch.color.toUpperCase(); }
+  return sch;
+}
+/* "1. Ohio State", "2) Oregon (11-1)", "#3 Texas", "Ohio State (OSU)", "Miami (FL)" -> {name, school} */
+function parseTeamLine(line){
+  let t = String(line).trim()
+    .replace(/^(?:no\.?\s*|seed\s*)?[#(]?\s*\d{1,2}\s*[).:\-–—]?\s+/i, '')   // leading seed number
+    .replace(/\s*[(\[]\s*\d{1,2}\s*[-–]\s*\d{1,2}\s*[)\]]\s*$/, '')          // trailing record (11-1)
+    .replace(/\s+\d{1,2}\s*[-–]\s*\d{1,2}\s*$/, '')                           // trailing record 11-1
+    .trim();
+  let sch = findSchool(t);
+  const noParen = t.replace(/\s*[(\[][^)\]]*[)\]]\s*$/, '').trim();          // "Ohio State (OSU)" -> "Ohio State"
+  if(!sch) sch = findSchool(noParen);
+  return {name: sch ? sch.name : noParen, school: sch, raw: t};
+}
+$('btnFillSeeds').onclick = function(){
+  const msg = $('pasteMsg');
+  const lines = $('pasteTeams').value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const warn = [];
+  if(lines.length !== 12) warn.push('You pasted ' + lines.length + ' line' + (lines.length === 1 ? '' : 's') + '; expected exactly 12 (one per seed, seed 1 first).');
+  lines.slice(0, 12).forEach((line, i) => {
+    const seed = i + 1, r = parseTeamLine(line);
+    document.querySelector('input[data-seed="' + seed + '"]').value = r.name;
+    const pick = document.querySelector('input[data-color="' + seed + '"]'); delete pick.dataset.manual;
+    autoColor(seed, true);
+    if(!r.school) warn.push('Seed ' + seed + ': "' + r.raw + '" has no match in the color list; check the name and pick a color by hand.');
+  });
+  msg.style.color = warn.length ? '#ff9b8a' : '#7ee0a8';
+  msg.innerHTML = warn.length ? warn.map(esc).join('<br>') : 'Filled all 12 seeds and colors. Check them, then press Save Field.';
+};
 buildCfgRows();
 
 function renderAdminState(){
@@ -1436,7 +1488,7 @@ $('btnSaveField').onclick = async function(){
   const teams = [];
   for(let s = 1; s <= 12; s++){
     const name = document.querySelector('input[data-seed="' + s + '"]').value.trim();
-    const color = document.querySelector('input[data-color="' + s + '"]').value;
+    const color = document.querySelector('input[data-color="' + s + '"]').value.toUpperCase();
     if(!name){ msg.style.color = '#ff9b8a'; msg.textContent = 'Seed ' + s + ' needs a team name.'; return; }
     teams.push({seed:s, name:name, color:color});
   }

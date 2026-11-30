@@ -59,7 +59,9 @@ describe('app against the emulators', () => {
     await setLaunch(env, -3600e3);
     const page = await openPage(undefined, { expect: 'landing' });
     assert.equal(await page.evaluate(() => document.body.dataset.phase), 'announcing');
-    assert.match(await text(page, '#landing'), /The field is being announced\. Check back in a few minutes\./);
+    assert.equal(await text(page, '#youreIn'), 'You’re in!');
+    assert.equal(await text(page, '#announcingMsg'), 'The 12 teams are being announced. Check back in a few minutes.');
+    assert.ok(await page.locator('#invite').isVisible(), 'invite box shown while the teams are announced');
     for (const sel of ['#bracketPick', '#mybracket', '#chatList', '#trashtalk', '#lbTable', '#leaderboard'])
       assert.equal(await page.locator(sel).count(), 0, sel + ' must not be in the DOM');
     assert.ok(await page.locator('#rules').isVisible());
@@ -426,6 +428,56 @@ describe('app against the emulators', () => {
     assert.equal((await dbDocs('inviteRequests')).length, 1);
     await a.context().close();
     await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), 'inviteRequests/dupvisitor')));
+  });
+
+  test('Selection Day: paste 12 teams (mixed formats) -> seeds + colors; override one; Save Field opens picks for an open member page, no refresh', async () => {
+    await setLaunch(env, -60e3);
+    await env.withSecurityRulesDisabled(async ctx => { await deleteDoc(doc(ctx.firestore(), 'config/main')); await deleteDoc(doc(ctx.firestore(), 'official/main')); });
+    const member = await openPage(undefined, { expect: 'landing' });
+    await waitFor(member, () => !!document.getElementById('announcingMsg'));
+    assert.equal(await text(member, '#announcingMsg'), 'The 12 teams are being announced. Check back in a few minutes.');
+    await member.evaluate(() => { window.__noReload = 'same page'; });
+
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.getElementById('adminContent').style.display !== 'none' && !!document.querySelector('input[data-seed="1"]'));
+    // 11 lines first: warns, fills what it can, saves nothing
+    await a.fill('#pasteTeams', 'Ohio State\nOregon');
+    await a.click('#btnFillSeeds');
+    assert.match(await text(a, '#pasteMsg'), /You pasted 2 lines; expected exactly 12/);
+    const pasted = ['1. Ohio State', '2) Oregon (11-1)', '#3 Texas', 'Georgia 11-2', '5 - Penn State', 'Notre Dame (ND)', 'ole miss',
+      'Miami (FL)', 'Texas A&M', 'SMU', 'Boise St.', 'Foo Tech'].join('\n');
+    await a.fill('#pasteTeams', pasted);
+    await a.click('#btnFillSeeds');
+    const msg = await text(a, '#pasteMsg');
+    assert.match(msg, /Seed 12: "Foo Tech" has no match/);
+    assert.doesNotMatch(msg, /expected exactly 12/);
+    const seeds = await a.evaluate(() => Array.from({ length: 12 }, (_, i) => [document.querySelector(`input[data-seed="${i + 1}"]`).value, document.querySelector(`input[data-hex="${i + 1}"]`).value]));
+    assert.deepEqual(seeds.map(x => x[0]), ['Ohio State', 'Oregon', 'Texas', 'Georgia', 'Penn State', 'Notre Dame', 'Ole Miss', 'Miami (FL)', 'Texas A&M', 'SMU', 'Boise State', 'Foo Tech']);
+    assert.deepEqual(seeds.slice(0, 4).map(x => x[1]), ['#BB0000', '#154733', '#BF5700', '#BA0C2F']);
+    assert.equal(seeds[10][1], '#0033A0', 'Boise St. -> Boise State color');
+    assert.ok(!(await dbDocs('config')).some(d => d.id === 'main'), 'Fill the seeds saves nothing');
+    // override seed 4 by hand, and fix seed 12
+    await a.fill('input[data-hex="4"]', '#ffffff'); await a.locator('input[data-hex="4"]').dispatchEvent('change');
+    assert.equal(await a.inputValue('input[data-color="4"]'), '#ffffff');
+    await a.fill('input[data-seed="12"]', 'Arizona State'); await a.locator('input[data-seed="12"]').dispatchEvent('change');
+    assert.equal(await a.inputValue('input[data-hex="12"]'), '#8C1D40');
+    await a.click('#btnSaveField');
+    await waitFor(a, () => /Saved/.test(document.getElementById('fieldMsg').textContent));
+    const main = (await dbDocs('config')).find(d => d.id === 'main');
+    assert.equal(main.teams[3].color, '#FFFFFF', 'the hand override is saved');
+    assert.equal(main.teams[0].color, '#BB0000');
+
+    // the member page (already open) switches to the pick form by itself
+    await waitFor(member, () => document.body.dataset.view === 'site' && !!document.getElementById('bracketPick'));
+    assert.equal(await member.evaluate(() => window.__noReload), 'same page', 'no refresh');
+    assert.match(await text(member, '#statusBanner'), /Entries are open/);
+    // white seed badge gets dark text; dark red gets white text
+    const badge = await member.evaluate(() => [...document.querySelectorAll('#bracketPick .teambtn .seed')].map(e => [e.textContent, getComputedStyle(e).color, getComputedStyle(e).backgroundColor]));
+    const s4 = badge.find(b => b[0] === '4'), s1 = badge.find(b => b[0] === '1');
+    assert.equal(s4[2], 'rgb(255, 255, 255)'); assert.equal(s4[1], 'rgb(17, 17, 17)');
+    assert.equal(s1[2], 'rgb(187, 0, 0)'); assert.equal(s1[1], 'rgb(255, 255, 255)');
+    await Promise.all([member.context().close(), a.context().close()]);
   });
 
   test('no code = landing only (even after launch); a wrong code is refused and not remembered', async () => {

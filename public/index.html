@@ -191,7 +191,7 @@
   .teambtn{ position:relative; width:100%; display:flex; align-items:center; gap:9px; padding:10px 12px; font-weight:600; font-size:14.5px;
     border:none; background:transparent; text-align:left; cursor:pointer; border-top:1px solid #efebe0; color:var(--navy); font-family:'Inter',sans-serif;}
   .teambtn:first-of-type{ border-top:none; }
-  .teambtn .seed{ font-family:'Oswald',sans-serif; font-size:11px; min-width:22px; text-align:center; background:#e9e4d6; border-radius:5px; padding:2px 0; color:#5a5240; }
+  .teambtn .seed{ font-family:'Oswald',sans-serif; font-size:11px; min-width:22px; text-align:center; background:#e9e4d6; border-radius:5px; padding:2px 0; color:#5a5240; border:1px solid rgba(0,0,0,.22); }
   .teambtn .dot{ width:10px; height:10px; border-radius:50%; flex:none; border:1px solid rgba(0,0,0,.15); }
   .teambtn .nm{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .teambtn:hover:not(:disabled):not(.ro){ background:#f3f0e6; }
@@ -234,7 +234,10 @@
   .adminbar{ max-width:900px; margin:0 auto; padding:0 20px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 
   h3.sec{ font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:14px; color:var(--gold-bright); margin:0 0 10px; letter-spacing:.06em; }
-  .cfgrow{ display:grid; grid-template-columns:44px 1fr 56px; gap:10px; align-items:center; margin-bottom:8px; }
+  .cfgrow{ display:grid; grid-template-columns:44px 1fr 56px 108px; gap:10px; align-items:center; margin-bottom:8px; }
+  .cfgrow .hexin{ padding:10px 8px; font-size:13px; font-family:ui-monospace, Menlo, monospace; text-transform:uppercase; }
+  .cfgrow .cfgmatch{ grid-column:2 / -1; color:#ff9b8a; margin-top:-4px; }
+  .cfgrow .cfgmatch:empty{ display:none; }
   .cfgrow .sd{ font-family:'Oswald',sans-serif; color:var(--gold-bright); text-align:center; }
   .cfgrow input[type=color]{ width:56px; height:44px; padding:2px; border-radius:8px; border:1px solid var(--line); background:transparent; }
   .cfgrow input[type=text]{ padding:10px 12px; font-size:15px; }
@@ -283,7 +286,7 @@
     .round:not(:first-child) .match::before{ display:none; }
     .champion-col{ margin-top:24px; }
     .trophy-card{ padding:24px 16px; }
-    .cfgrow{ grid-template-columns:36px 1fr 52px; }
+    .cfgrow{ grid-template-columns:36px 1fr 48px 100px; }
     table.lb th, table.lb td{ padding:9px 6px; font-size:14px; }
     table.lb .lb-bn{ display:none; }          /* bracket name moves under the person's name */
     table.lb .lb-sub{ display:block; }
@@ -313,7 +316,7 @@
     #printArea .round:not(:first-child) .match::before{ background:#555; }
     #printArea .teambtn{ font-size:10.5px; padding:4px 6px; color:#111; background:#fff; border-top:1px solid #ccc; min-height:0; }
     #printArea .teambtn:first-of-type{ border-top:none; }
-    #printArea .teambtn .seed{ background:#eee; color:#111; border:1px solid #999; }
+    #printArea .teambtn .seed{ border:1px solid #666; }   /* keeps the team colour; text is black/white by contrast */
     #printArea .bye{ background:#fff; color:#111; border:1px solid #111; }
     #printArea .teambtn.picked{ background:#e8e8e8; color:#111; font-weight:800; }
     #printArea .teambtn.picked::after{ content:"●"; }
@@ -550,7 +553,11 @@
 
     <div class="panelwrap">
       <h3 class="sec">1 · Set the Field (selection day)</h3>
-      <div class="small" style="margin-bottom:12px;">Enter the 12 teams by seed. Saving opens the bracket to everyone — no code change or redeploy needed.</div>
+      <div class="small" style="margin-bottom:12px;">Enter the 12 teams by seed. Picks open for invited members once the launch time has passed <b>and</b> the field is saved — no code change or redeploy needed.</div>
+      <label class="small" for="pasteTeams">Paste the 12 teams (one per line, seed 1 first; "1. Ohio State", "Ohio State (OSU)" or just "Ohio State")</label>
+      <textarea id="pasteTeams" rows="6" style="width:100%; margin:6px 0; padding:9px 11px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,0.06); color:var(--chalk); font-size:14px; font-family:'Inter',sans-serif;"></textarea>
+      <div class="setrow" style="margin-bottom:6px;"><button class="btn btn-ghost btn-sm" id="btnFillSeeds">Fill the seeds</button><span class="small">Fills the boxes below only; nothing is saved until Save Field.</span></div>
+      <div class="small" id="pasteMsg" style="margin-bottom:10px;"></div>
       <div id="cfgRows"></div>
       <div class="deadline-row">
         <label class="small" for="inpDeadline">Entries lock at:</label>
