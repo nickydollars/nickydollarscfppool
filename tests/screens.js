@@ -3,7 +3,7 @@
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
-import { serve, testEnv, setConfig, clearAuth, expectedId, OPEN, LOCKED } from './helpers.js';
+import { serve, testEnv, setConfig, clearAuth, expectedId, OPEN, LOCKED , waitFor } from './helpers.js';
 
 const OUT = new URL('./screenshots/', import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
@@ -37,7 +37,7 @@ async function shoot(name, viewport) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: viewport.width < 500 ? 2 : 1 });
   const page = await ctx.newPage();
   await page.goto(PAGE_URL);
-  await page.waitForFunction(() => document.querySelectorAll('#chatList .cm').length > 0);
+  await waitFor(page, () => document.querySelectorAll('#chatList .cm').length > 0);
   await page.waitForTimeout(800);
   await page.screenshot({ path: OUT + name + '-full.png', fullPage: true });
   const nav = await page.evaluate(() => { const n = document.querySelector('.topnav .navin'); return { scroll: n.scrollWidth, client: n.clientWidth, h: document.querySelector('.topnav').offsetHeight }; });

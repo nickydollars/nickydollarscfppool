@@ -10,11 +10,27 @@ export const OPEN = 24 * 3600e3, LOCKED = -60e3;
 export const teams = ['Oregon', 'Georgia', 'Texas', 'Ohio State', 'Notre Dame', 'Penn State', 'Tennessee', 'Indiana', 'SMU', 'Clemson', 'Boise State', 'Arizona State']
   .map((name, i) => ({ seed: i + 1, name, color: ['#154733', '#ba0c2f', '#bf5700', '#bb0000', '#0c2340', '#041e42', '#ff8200', '#990000', '#0033a0', '#f56600', '#0033a0', '#8c1d40'][i] }));
 
+// Serves ../public exactly like Firebase Hosting would, with the "**" headers from ../firebase.json.
+// The only change: the local emulator origins are added to connect-src/frame-src, because in ?emulator mode
+// the page talks to 127.0.0.1:8080/9099 instead of Google. Everything else in the CSP is the production policy.
+const EMU = 'http://127.0.0.1:8080 http://127.0.0.1:9099 ws://127.0.0.1:8080';
+export function hostingHeaders() {
+  const cfg = JSON.parse(readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
+  const all = cfg.hosting.headers.find(h => h.source === '**').headers;
+  return Object.fromEntries(all.map(({ key, value }) => [key, key === 'Content-Security-Policy'
+    ? value.replace('connect-src ', `connect-src ${EMU} `).replace('frame-src ', `frame-src ${EMU} `) : value]));
+}
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 export function serve(port) {
-  const html = () => readFileSync(new URL('../index.html', import.meta.url));
+  const root = new URL('../public/', import.meta.url);
   const server = createServer((req, res) => {
-    if (req.url.split('?')[0] === '/' || req.url.startsWith('/index.html')) { res.writeHead(200, { 'content-type': 'text/html' }); res.end(html()); }
-    else { res.writeHead(404); res.end(); }
+    let path = decodeURIComponent(req.url.split('?')[0]);
+    if (path === '/') path = '/index.html';
+    if (path.includes('..')) { res.writeHead(400); return res.end(); }
+    let body;
+    try { body = readFileSync(new URL('.' + path, root)); } catch { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': TYPES[path.slice(path.lastIndexOf('.'))] || 'application/octet-stream', ...hostingHeaders() });
+    res.end(body);
   });
   return new Promise(r => server.listen(port, '127.0.0.1', () => r(server)));
 }
@@ -46,3 +62,13 @@ export async function pickAll(page, side) {
   }, side);
 }
 export const text = (page, sel) => page.locator(sel).first().textContent();
+
+// page.waitForFunction needs 'unsafe-eval', which our CSP (correctly) forbids. Poll with page.evaluate instead.
+export async function waitFor(page, fn, arg, { timeout = 15000 } = {}) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    if (await page.evaluate(fn, arg)) return;
+    if (Date.now() > end) throw new Error('waitFor timed out: ' + fn.toString().slice(0, 140));
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
