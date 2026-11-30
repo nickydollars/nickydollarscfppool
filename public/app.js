@@ -13,7 +13,7 @@ const DEFAULT_OPENS_AT = '2026-12-06T12:00:00-05:00'; // countdown target until 
 const PTS = { R1:1, QF:2, SF:4, F:8 };         // points per correct game, by round
 const MAX_BRACKETS = 5;                        // brackets one Venmo account may enter (rules allow slot 1-5)
 const ENTRY_FEE = 20;                          // $ per bracket — only shown in the Admin payments table, never on public pages
-const CHAT_LIMIT = 50, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;
+const CHAT_LIMIT = 25, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;
 
 /* Firebase web config — public by design; security comes from firestore.rules. */
 const firebaseConfig = {
@@ -799,7 +799,7 @@ function renderLeaderboard(){
 }
 
 /* =====================================================================
-   TRASH TALK — newest 50 messages, live only while the panel is on screen
+   TRASH TALK — newest CHAT_LIMIT (25) messages, live only while the panel is on screen
    ===================================================================== */
 let chatDocs = null, chatUnsub = null, chatInView = false, lastSentAt = 0, chatFirstPaint = true;
 const AUTHOR_KEY = 'cfp:chatAuthor';
