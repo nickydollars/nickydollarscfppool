@@ -371,6 +371,7 @@ function onStateChange(){
   document.body.dataset.view = v; document.body.dataset.phase = p;
   if(v === 'site' && !mounted) mountLive();
   if(v !== 'site' && mounted) unmountLive();
+  placeRules();
   renderNav(); renderLanding(); updateBanner(); renderAdminPreview(); renderInvitePanel();
   if(mounted){
     renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
@@ -399,6 +400,13 @@ document.addEventListener('visibilitychange', () => {
   syncLeaderboardListener(); syncChatListener();
 });
 
+/* Rules & Scoring sits under the countdown before entries open; once the bracket is live it moves to the
+   bottom of the page (just above Admin) so the leaderboard, chat and picks come first. */
+function placeRules(){
+  const rules = $('rules');
+  const anchor = mounted ? $('admin') : $('invite');
+  if(rules.nextElementSibling !== anchor) anchor.before(rules);
+}
 function renderNav(){
   document.querySelectorAll('.topnav a[data-live]').forEach(a => { a.hidden = !mounted; });
 }

@@ -196,6 +196,9 @@ describe('app against the emulators', () => {
     await waitFor(page, () => /not the organizer/.test(document.getElementById('adminGateText').textContent));
     assert.ok(!(await page.locator('#adminContent').isVisible()));
     await page.evaluate(() => window.__cfpTest.signOut());
+    // Signing out makes the page re-join anonymously with the saved invite; let that finish first, or it can
+    // land after the admin's sign-in and replace it (a person can't sign out and back in that fast).
+    await waitFor(page, () => document.body.dataset.view === 'site' && !document.getElementById('invite').hidden);
 
     await page.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
     await waitFor(page, () => document.getElementById('adminContent').style.display !== 'none');
@@ -328,6 +331,22 @@ describe('app against the emulators', () => {
     assert.equal((await dbDocs('members')).length, before + 1);
     assert.ok(await page.locator('#bracketPick').isVisible());
     await page.context().close();
+  });
+
+  test('Rules & Scoring: under the countdown before entries open, at the bottom (above Admin) once live', async () => {
+    const order = p => p.evaluate(() => [...document.body.querySelectorAll('#landing, #rules, #invite, #leaderboard, #mybracket, #admin')].filter(e => !e.hidden).map(e => e.id));
+    await setConfig(env, OPEN, { launch: 3600e3 });
+    const pre = await openPage(undefined, { expect: 'landing' });
+    assert.deepEqual(await order(pre), ['landing', 'rules', 'invite', 'admin']);
+    await pre.context().close();
+    await setConfig(env, OPEN);
+    const live = await openPage();
+    assert.deepEqual(await order(live), ['invite', 'leaderboard', 'mybracket', 'rules', 'admin']);
+    assert.equal(await live.evaluate(() => document.getElementById('rules').nextElementSibling.id), 'admin');
+    await live.click('.topnav a[data-sec="rules"]');                    // the nav link still finds it
+    await live.waitForTimeout(800);
+    assert.ok(await live.evaluate(() => { const r = document.getElementById('rules').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }));
+    await live.context().close();
   });
 
   test('no code = landing only (even after launch); a wrong code is refused and not remembered', async () => {
