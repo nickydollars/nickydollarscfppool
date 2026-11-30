@@ -48,7 +48,11 @@ before(async () => {
   await env.clearFirestore(); await clearAuth();
   await seedInvite(env);
 });
-after(async () => { assert.deepEqual(pageErrors, [], 'no uncaught page errors'); assert.deepEqual(cspErrors, [], 'no CSP violations'); await browser.close(); server.close(); await env.cleanup(); });
+after(async () => {
+  await browser.close(); server.close(); await env.cleanup();   // clean up first, so a failed check below can't leave the run hanging
+  assert.deepEqual(pageErrors, [], 'no uncaught page errors');
+  assert.deepEqual(cspErrors, [], 'no CSP violations');
+});
 
 describe('app against the emulators', () => {
   test('launched but field not saved: "being announced" landing, nothing live in the DOM', async () => {
