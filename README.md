@@ -55,11 +55,22 @@ The leaderboard, chat and bracket form are only put on the page for members afte
 
 ## Invite-only access
 
-- The admin generates an invite code in **Admin → Pool settings** and texts the link `https://<site>/?k=<code>`.
-- Opening the link signs the visitor in anonymously and creates `members/{uid}`. The rules only allow that when the code matches `secrets/invite`, which only the admin can read.
-- Only members (and the admin) can enter brackets, use Find My Brackets, read or post in Trash Talk, or see the leaderboard. The countdown, rules and points are public.
-- **Generate new code** only stops *new* people from joining. Everyone who already joined keeps access. **Remove all members** makes everyone rejoin with the current link.
-- This is a soft gate: anyone who receives the link can forward it. It is not identity verification. Membership is per browser, so a new phone or browser needs the link again.
+Two ways in, both enforced by `firestore.rules`:
+
+- **Master link** (organizer): **Admin → Pool settings** shows `https://<site>/?k=<code>` from `secrets/invite` (admin-only). No limit. **Generate new code** only stops *new* people; existing members keep access.
+- **Member links:** any member can open **Invite a friend** and make single-use codes, up to the per-member cap (default 10, `config/settings.memberInviteCap`). Each link looks like `https://<site>/?k=<CODE>&by=<inviter>`. The `by` part is needed because only the owner and the admin can read a code document.
+  - Joining writes `members/{uid}` (`invitedBy` = the inviter) **and** marks the code used, in one batch; the rules require both, so a code can't be used twice, even at the same moment.
+  - The cap is enforced with a `codesMade` counter on the member's own doc, bumped in the same batch as each new code. Raising the cap later applies to everyone.
+  - **Pause member invites**, and **Stop member invites at the entry deadline**, block making *and* redeeming member codes. The master link keeps working.
+- **Admin → Members** lists every member (short ID; members are anonymous), who invited them, when they joined, and codes made/used, with **Remove** and **Remove + invited** (the people they directly invited).
+- This is a soft gate: anyone with a link can forward it. Membership is per browser.
+
+## Leaderboard (summary doc)
+
+- Standings live in `leaderboard/main` (and `p2`, `p3`… if there are over 1000 brackets): `{updatedAt, pages, count, finals, rows: [{id, name, bracketName, slot, champion, pts, max, tiebreak}]}`.
+- They are computed in the **admin's browser** with the same scoring code: automatically when official results are saved or a bracket is deleted after lock, when the admin opens Admin after the deadline and the standings are older than it, and with **Rebuild leaderboard**.
+- **After the deadline, open Admin once** (or press Rebuild) so the standings exist. Members can read them only after lock.
+- The Leaderboard panel listens to that one doc. A full bracket is read by id only when someone clicks a row, and kept in the browser for 24 hours.
 
 ## How the admin works
 

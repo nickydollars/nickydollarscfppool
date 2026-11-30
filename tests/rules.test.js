@@ -1,8 +1,9 @@
 // Firestore security-rules tests. Run with `npm test` (starts the emulators).
 import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, query, where, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, query, where, writeBatch, serverTimestamp, Timestamp } from 'firebase/firestore';
 
 const ADMIN = { email: 'nickydollars@gmail.com', email_verified: true };
 const CODE = 'K7RM2XQP9T';
@@ -20,7 +21,7 @@ const OPEN = 24 * 3600e3, LOCKED = -60e3;
 const authed = uid => env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } }).firestore();
 // A member: an anonymous user whose members/{uid} doc exists (seeded directly; joining is tested separately).
 async function member(uid = 'm1') {
-  await seed(db => setDoc(doc(db, 'members', uid), { code: CODE, ts: Timestamp.now() }));
+  await seed(db => setDoc(doc(db, 'members', uid), { code: CODE, invitedBy: 'admin', ts: Timestamp.now() }));
   return authed(uid);
 }
 const outsider = (uid = 'o1') => authed(uid);              // signed in anonymously, never joined
@@ -167,20 +168,20 @@ describe('launch time (config/launch.opensAt)', () => {
 describe('invite + members', () => {
   test('joining with the current code works; wrong code, no invite, other uid, extra keys, bad ts are denied', async () => {
     const db = authed('new1');
-    await assertFails(setDoc(doc(db, 'members/new1'), { code: 'WRONGCODE1', ts: serverTimestamp() }));
-    await assertFails(setDoc(doc(db, 'members/someone-else'), { code: CODE, ts: serverTimestamp() }));
-    await assertFails(setDoc(doc(db, 'members/new1'), { code: CODE, ts: serverTimestamp(), admin: true }));
-    await assertFails(setDoc(doc(db, 'members/new1'), { code: CODE, ts: Timestamp.now() }));
-    await assertFails(setDoc(doc(nobody(), 'members/new1'), { code: CODE, ts: serverTimestamp() }));
-    await assertSucceeds(setDoc(doc(db, 'members/new1'), { code: CODE, ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'members/new1'), { code: 'WRONGCODE1', invitedBy: 'admin', ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'members/someone-else'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'members/new1'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp(), admin: true }));
+    await assertFails(setDoc(doc(db, 'members/new1'), { code: CODE, invitedBy: 'admin', ts: Timestamp.now() }));
+    await assertFails(setDoc(doc(nobody(), 'members/new1'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
+    await assertSucceeds(setDoc(doc(db, 'members/new1'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
     await seed(d => deleteDoc(doc(d, 'secrets/invite')));
-    await assertFails(setDoc(doc(authed('new2'), 'members/new2'), { code: CODE, ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(authed('new2'), 'members/new2'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
   });
   test('rotating the code blocks new joins but keeps existing members', async () => {
     const old = await member('m-old');
     await seed(d => setDoc(doc(d, 'secrets/invite'), { code: 'NEWCODE234' }));
-    await assertFails(setDoc(doc(authed('late'), 'members/late'), { code: CODE, ts: serverTimestamp() }));
-    await assertSucceeds(setDoc(doc(authed('late2'), 'members/late2'), { code: 'NEWCODE234', ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(authed('late'), 'members/late'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
+    await assertSucceeds(setDoc(doc(authed('late2'), 'members/late2'), { code: 'NEWCODE234', invitedBy: 'admin', ts: serverTimestamp() }));
     await assertSucceeds(getDocs(collection(old, 'chat')));
   });
   test('members can read only their own member doc; no edits; only admin lists/deletes', async () => {
@@ -190,7 +191,7 @@ describe('invite + members', () => {
     await assertSucceeds(getDoc(doc(outsider('x9'), 'members/x9')));   // checking "am I a member?" (doc missing)
     await assertFails(getDoc(doc(db, 'members/m2')));
     await assertFails(getDocs(collection(db, 'members')));
-    await assertFails(setDoc(doc(db, 'members/m1'), { code: CODE, ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'members/m1'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
     await assertFails(deleteDoc(doc(db, 'members/m1')));
     await assertSucceeds(getDocs(collection(admin(), 'members')));
     await assertSucceeds(deleteDoc(doc(admin(), 'members/m2')));
@@ -282,5 +283,158 @@ describe('chat', () => {
     await assertFails(deleteDoc(ref));
     await assertFails(deleteDoc(doc(otherGoogle(), 'chat/m1')));
     await assertSucceeds(deleteDoc(doc(admin(), 'chat/m1')));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Member-made single-use invite codes
+// ---------------------------------------------------------------------------------------------
+async function makeCode(db, uid, code, n) {
+  const b = writeBatch(db);
+  b.update(doc(db, 'members', uid), { codesMade: n });
+  b.set(doc(db, 'codes', code), { owner: uid, n, ts: serverTimestamp() });
+  return b.commit();
+}
+async function redeem(db, uid, code, owner) {
+  const b = writeBatch(db);
+  b.set(doc(db, 'members', uid), { code, invitedBy: owner, ts: serverTimestamp() });
+  b.update(doc(db, 'codes', code), { usedBy: uid, usedAt: serverTimestamp() });
+  return b.commit();
+}
+const setSettings = data => seed(d => setDoc(doc(d, 'config/settings'), data));
+
+describe('member invite codes', () => {
+  test('a member makes a code (counter + code in one batch); non-members and signed-out users cannot', async () => {
+    const db = await member('m1');
+    await assertSucceeds(makeCode(db, 'm1', 'AAAABBBBCCCC', 1));
+    await assertFails(makeCode(outsider('o1'), 'o1', 'DDDDEEEEFFFF', 1));
+    await assertFails(setDoc(doc(nobody(), 'codes/GGGGHHHHJJJJ'), { owner: 'x', n: 1, ts: serverTimestamp() }));
+  });
+  test('code creation must bump the counter by exactly one and match n; no codes for someone else', async () => {
+    const db = await member('m1');
+    await assertFails(setDoc(doc(db, 'codes/AAAABBBBCCCC'), { owner: 'm1', n: 1, ts: serverTimestamp() }));   // no counter bump
+    await assertFails(makeCode(db, 'm1', 'AAAABBBBCCCC', 2));                                                 // skips a number
+    const b = writeBatch(db);
+    b.update(doc(db, 'members', 'm1'), { codesMade: 1 });
+    b.set(doc(db, 'codes', 'AAAABBBBCCCC'), { owner: 'm2', n: 1, ts: serverTimestamp() });
+    await assertFails(b.commit());
+    await assertFails(makeCode(db, 'm1', 'short', 1));                                                         // too short / bad chars
+    await assertFails(updateDoc(doc(db, 'members', 'm1'), { codesMade: 2 }));                                  // +2
+    await assertFails(updateDoc(doc(db, 'members', 'm1'), { invitedBy: 'someone' }));                          // other fields
+  });
+  test('cap: default 10; admin can lower it; raising it later applies to existing members', async () => {
+    const db = await member('m1');
+    for (let n = 1; n <= 10; n++) await assertSucceeds(makeCode(db, 'm1', 'CAPCODE' + String(n).padStart(5, '0'), n));
+    await assertFails(makeCode(db, 'm1', 'CAPCODE00011', 11));
+    await setSettings({ memberInviteCap: 12 });
+    await assertSucceeds(makeCode(db, 'm1', 'CAPCODE00011', 11));
+    const db2 = await member('m2');
+    await setSettings({ memberInviteCap: 1 });
+    await assertSucceeds(makeCode(db2, 'm2', 'LOWCAP000001', 1));
+    await assertFails(makeCode(db2, 'm2', 'LOWCAP000002', 2));
+  });
+  test('redeeming: works once; records invitedBy; second redemption denied', async () => {
+    const owner = await member('m1');
+    await makeCode(owner, 'm1', 'SINGLEUSE001', 1);
+    await assertSucceeds(redeem(authed('j1'), 'j1', 'SINGLEUSE001', 'm1'));
+    let joined; await seed(async d => { joined = (await getDoc(doc(d, 'members/j1'))).data(); });
+    assert.equal(joined.invitedBy, 'm1');
+    await assertFails(redeem(authed('j2'), 'j2', 'SINGLEUSE001', 'm1'));
+  });
+  test('concurrent redemption of one code: exactly one succeeds', async () => {
+    const owner = await member('m1');
+    await makeCode(owner, 'm1', 'RACECODE0001', 1);
+    const results = await Promise.allSettled([1, 2, 3].map(i => redeem(authed('r' + i), 'r' + i, 'RACECODE0001', 'm1')));
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1, JSON.stringify(results.map(r => r.status)));
+    let members; await seed(async d => { members = (await getDocs(collection(d, 'members'))).docs.map(x => x.id); });
+    assert.equal(members.filter(id => id.startsWith('r')).length, 1);
+  });
+  test('redemption must do both halves, name the right inviter, and not reuse an existing membership', async () => {
+    const owner = await member('m1');
+    await makeCode(owner, 'm1', 'HALFHALF0001', 1);
+    const j = authed('j1');
+    await assertFails(setDoc(doc(j, 'members/j1'), { code: 'HALFHALF0001', invitedBy: 'm1', ts: serverTimestamp() }));   // code not marked
+    await assertFails(updateDoc(doc(j, 'codes/HALFHALF0001'), { usedBy: 'j1', usedAt: serverTimestamp() }));             // no membership
+    await assertFails(redeem(j, 'j1', 'HALFHALF0001', 'm2'));                                                            // wrong inviter
+    await assertFails(redeem(owner, 'm1', 'HALFHALF0001', 'm1'));                                                        // owner can't use own code
+    await assertFails(redeem(j, 'j1', 'NOSUCHCODE01', 'm1'));                                                            // unknown code
+    await seed(d => deleteDoc(doc(d, 'members/m1')));                                                                   // inviter removed
+    await assertFails(redeem(j, 'j1', 'HALFHALF0001', 'm1'));
+  });
+  test('codes are readable only by their owner and the admin', async () => {
+    const owner = await member('m1');
+    await makeCode(owner, 'm1', 'PRIVATE00001', 1);
+    await assertSucceeds(getDoc(doc(owner, 'codes/PRIVATE00001')));
+    await assertSucceeds(getDocs(query(collection(owner, 'codes'), where('owner', '==', 'm1'))));
+    const other = await member('m2');
+    await assertFails(getDoc(doc(other, 'codes/PRIVATE00001')));
+    await assertFails(getDocs(query(collection(other, 'codes'), where('owner', '==', 'm1'))));
+    await assertFails(getDocs(collection(other, 'codes')));
+    await assertFails(getDoc(doc(outsider(), 'codes/PRIVATE00001')));
+    await assertFails(getDoc(doc(nobody(), 'codes/PRIVATE00001')));
+    await assertSucceeds(getDocs(collection(admin(), 'codes')));
+  });
+  test('members cannot read or list other members', async () => {
+    const m1 = await member('m1'); await member('m2');
+    await assertFails(getDoc(doc(m1, 'members/m2')));
+    await assertFails(getDocs(collection(m1, 'members')));
+  });
+  test('paused member invites deny making and redeeming codes; the master code still works', async () => {
+    const owner = await member('m1');
+    await makeCode(owner, 'm1', 'PAUSE0000001', 1);
+    await setSettings({ memberInvitesPaused: true });
+    await assertFails(makeCode(owner, 'm1', 'PAUSE0000002', 2));
+    await assertFails(redeem(authed('j1'), 'j1', 'PAUSE0000001', 'm1'));
+    await assertSucceeds(setDoc(doc(authed('j2'), 'members/j2'), { code: CODE, invitedBy: 'admin', ts: serverTimestamp() }));
+    await setSettings({ memberInvitesPaused: false });
+    await assertSucceeds(redeem(authed('j1'), 'j1', 'PAUSE0000001', 'm1'));
+  });
+  test('"stop member invites at the deadline" applies only after lock', async () => {
+    const owner = await member('m1');
+    await setSettings({ stopInvitesAtDeadline: true });
+    await setConfig(OPEN);
+    await assertSucceeds(makeCode(owner, 'm1', 'DEADLINE0001', 1));
+    await setConfig(LOCKED);
+    await assertFails(makeCode(owner, 'm1', 'DEADLINE0002', 2));
+    await assertFails(redeem(authed('j1'), 'j1', 'DEADLINE0001', 'm1'));
+    await setSettings({ stopInvitesAtDeadline: false });
+    await assertSucceeds(redeem(authed('j1'), 'j1', 'DEADLINE0001', 'm1'));
+  });
+  test('master code: the older page shape (no invitedBy) is still accepted; a member code cannot pose as the master', async () => {
+    await assertSucceeds(setDoc(doc(authed('legacy'), 'members/legacy'), { code: CODE, ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(authed('legacy2'), 'members/legacy2'), { code: 'WRONGCODE1', ts: serverTimestamp() }));
+    const owner = await member('m1');
+    await makeCode(owner, 'm1', 'NOTMASTER001', 1);
+    await assertFails(setDoc(doc(authed('j9'), 'members/j9'), { code: 'NOTMASTER001', invitedBy: 'admin', ts: serverTimestamp() }));
+    await assertFails(setDoc(doc(authed('j8'), 'members/j8'), { code: 'NOTMASTER001', ts: serverTimestamp() }));
+  });
+  test('config/settings: public read, admin-only write', async () => {
+    await assertSucceeds(getDoc(doc(nobody(), 'config/settings')));
+    await assertFails(setDoc(doc(await member(), 'config/settings'), { memberInviteCap: 99 }));
+    await assertSucceeds(setDoc(doc(admin(), 'config/settings'), { memberInviteCap: 10, memberInvitesPaused: false }));
+  });
+});
+
+describe('leaderboard summary', () => {
+  const row = { id: 'b1', name: 'Pat', bracketName: 'Chalk', champion: 'Team 1', pts: 4, max: 28, tiebreak: 54 };
+  test('only the admin can write it (members, outsiders, other Google accounts, signed-out: denied)', async () => {
+    await setConfig(LOCKED);
+    for (const db of [await member(), outsider(), otherGoogle(), nobody()]) {
+      await assertFails(setDoc(doc(db, 'leaderboard/main'), { updatedAt: serverTimestamp(), rows: [row] }));
+      await assertFails(setDoc(doc(db, 'leaderboard/p2'), { rows: [] }));
+    }
+    await assertSucceeds(setDoc(doc(admin(), 'leaderboard/main'), { updatedAt: serverTimestamp(), rows: [row] }));
+    await assertFails(updateDoc(doc(await member(), 'leaderboard/main'), { rows: [] }));
+    await assertFails(deleteDoc(doc(await member(), 'leaderboard/main')));
+  });
+  test('members read it after lock only; outsiders never; admin always', async () => {
+    await seed(d => setDoc(doc(d, 'leaderboard/main'), { rows: [row] }));
+    await setConfig(OPEN);
+    await assertFails(getDoc(doc(await member(), 'leaderboard/main')));
+    await assertSucceeds(getDoc(doc(admin(), 'leaderboard/main')));
+    await setConfig(LOCKED);
+    await assertSucceeds(getDoc(doc(await member(), 'leaderboard/main')));
+    await assertFails(getDoc(doc(outsider(), 'leaderboard/main')));
+    await assertFails(getDoc(doc(nobody(), 'leaderboard/main')));
   });
 });
