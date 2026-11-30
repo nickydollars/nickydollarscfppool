@@ -41,9 +41,18 @@ export async function testEnv() {
     firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8'), host: '127.0.0.1', port: 8080 },
   });
 }
-export async function setConfig(env, offsetMs) {
+export const INVITE = 'TESTK2345M';
+// Sets the field + deadline. By default also sets a launch time in the past, so the site is past the countdown.
+export async function setConfig(env, offsetMs, { launch = -3600e3 } = {}) {
   await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'config/main'),
     { teams, deadline: Timestamp.fromMillis(Date.now() + offsetMs), updatedAt: Timestamp.now() }));
+  if (launch != null) await setLaunch(env, launch);
+}
+export async function setLaunch(env, offsetMs) {
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'config/launch'), { opensAt: Timestamp.fromMillis(Date.now() + offsetMs) }));
+}
+export async function seedInvite(env, code = INVITE) {
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'secrets/invite'), { code }));
 }
 export async function clearAuth() {
   await fetch('http://127.0.0.1:9099/emulator/v1/projects/demo-cfppool/accounts', { method: 'DELETE' });

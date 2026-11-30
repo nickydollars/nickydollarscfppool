@@ -2,21 +2,23 @@
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { collection, doc, getDocs, setDoc, Timestamp } from 'firebase/firestore';
-import { serve, testEnv, setConfig, clearAuth, expectedId, pickAll, text, OPEN, LOCKED, ADMIN_EMAIL , waitFor } from './helpers.js';
+import { collection, doc, getDocs, setDoc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { serve, testEnv, setConfig, setLaunch, seedInvite, INVITE, clearAuth, expectedId, pickAll, text, OPEN, LOCKED, ADMIN_EMAIL, waitFor } from './helpers.js';
 
 const PORT = 5055, URL = `http://localhost:${PORT}/?emulator`;
 let server, browser, env;
 const pageErrors = [], cspErrors = [];
 
-async function openPage(viewport = { width: 1280, height: 900 }) {
-  const ctx = await browser.newContext({ viewport });
-  const page = await ctx.newPage();
+// Opens the page as an invited member (?k=INVITE) and waits for the expected view ('site' | 'landing').
+async function openPage(viewport = { width: 1280, height: 900 }, { k = INVITE, expect = 'site', ctx = null, beforeGoto = null } = {}) {
+  const context = ctx || await browser.newContext({ viewport });
+  const page = await context.newPage();
   page.on('dialog', d => d.accept());
   page.on('console', m => { if (/Content Security Policy|Refused to/i.test(m.text())) { cspErrors.push(m.text()); console.error('CSP', m.text()); } });
   page.on('pageerror', e => { pageErrors.push(String(e)); console.error('PAGE ERROR', e); });
-  await page.goto(URL);
-  await waitFor(page, () => document.getElementById('statusBanner').textContent !== 'Loading…');
+  if (beforeGoto) await beforeGoto(page);
+  await page.goto(URL + (k ? '&k=' + encodeURIComponent(k) : ''));
+  if (expect) await waitFor(page, v => document.body.dataset.view === v, expect);
   return page;
 }
 const dbDocs = async name => {
@@ -36,16 +38,19 @@ before(async () => {
   browser = await chromium.launch();
   env = await testEnv();
   await env.clearFirestore(); await clearAuth();
+  await seedInvite(env);
 });
 after(async () => { assert.deepEqual(pageErrors, [], 'no uncaught page errors'); assert.deepEqual(cspErrors, [], 'no CSP violations'); await browser.close(); server.close(); await env.cleanup(); });
 
 describe('app against the emulators', () => {
-  test('before the field is set: pre-field banner and pre-lock leaderboard', async () => {
-    const page = await openPage();
-    assert.match(await text(page, '#statusBanner'), /Selection Day/);
-    assert.ok(await page.locator('#lbPrelock').isVisible());
-    assert.equal(await text(page, '#lbCountdown'), 'Coming soon');
-    assert.equal(await page.locator('#bracketPick .teambtn:not([disabled])').count(), 0);
+  test('launched but field not saved: "being announced" landing, nothing live in the DOM', async () => {
+    await setLaunch(env, -3600e3);
+    const page = await openPage(undefined, { expect: 'landing' });
+    assert.equal(await page.evaluate(() => document.body.dataset.phase), 'announcing');
+    assert.match(await text(page, '#landing'), /The field is being announced\. Check back in a few minutes\./);
+    for (const sel of ['#bracketPick', '#mybracket', '#chatList', '#trashtalk', '#lbTable', '#leaderboard'])
+      assert.equal(await page.locator(sel).count(), 0, sel + ' must not be in the DOM');
+    assert.ok(await page.locator('#rules').isVisible());
     await page.context().close();
   });
 
@@ -155,8 +160,7 @@ describe('app against the emulators', () => {
     assert.equal(msgs.length, 2);
     for (const m of msgs) assert.deepEqual(Object.keys(m).filter(k => k !== 'id').sort(), ['author', 'text', 'ts']);
     // author name is remembered
-    const page2 = await page.context().newPage();   // same browser profile, new visit
-    await page2.goto(URL);
+    const page2 = await openPage(undefined, { k: null, ctx: page.context() });   // same browser, new visit, no ?k (already a member)
     assert.equal(await page2.inputValue('#chatAuthor'), 'Upset Special');
     await page.context().close();
   });
@@ -171,7 +175,7 @@ describe('app against the emulators', () => {
     await page.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
     await waitFor(page, () => document.getElementById('adminContent').style.display !== 'none');
     await waitFor(page, () => document.querySelectorAll('#payTable tbody tr').length === 1);
-    assert.match(await text(page, '#payTable tbody tr'), /@tester.*2.*\$20/s);
+    assert.match(await text(page, '#payTable tbody tr'), /@tester.*2.*\$40/s);   // $20 per bracket
     await waitFor(page, () => document.querySelectorAll('#submissionsTable tbody tr').length === 2);
     const sub = await page.locator('#submissionsTable tbody tr').allTextContents();
     assert.ok(sub.some(r => r.startsWith('Pat DoeUpset Special')) && sub.some(r => r.startsWith('Pat DoeBracket 1')), 'submissions: person, then bracket');
@@ -204,7 +208,7 @@ describe('app against the emulators', () => {
     await page.fill('#inpDeadline', '2026-12-18T20:00:00-05:00');
     await page.click('#btnSaveField');
     await waitFor(page, () => /Saved/.test(document.getElementById('fieldMsg').textContent));
-    const cfg = (await dbDocs('config'))[0];
+    const cfg = (await dbDocs('config')).find(d => d.id === 'main');
     assert.ok(cfg.deadline instanceof Timestamp);
     assert.equal(cfg.deadline.toMillis(), Date.parse('2026-12-18T20:00:00-05:00'));
     await page.context().close();
@@ -248,5 +252,133 @@ describe('app against the emulators', () => {
     assert.ok(overflow.page <= 390, 'page width ' + overflow.page);
     assert.ok(overflow.pane <= 0, 'leaderboard pane overflows by ' + overflow.pane);
     await m.context().close();
+  });
+
+  test('pre-launch: countdown + rules + points, and no form / chat / leaderboard in the DOM', async () => {
+    await setConfig(env, OPEN, { launch: 3600e3 });
+    const page = await openPage(undefined, { expect: 'landing' });
+    assert.equal(await page.evaluate(() => document.body.dataset.phase), 'prelaunch');
+    await waitFor(page, () => document.querySelectorAll('#cdBoxes > div').length === 4);
+    assert.deepEqual(await page.locator('#cdBoxes small').allTextContents(), ['Days', 'Hours', 'Minutes', 'Seconds']);
+    assert.match(await text(page, '#landNote'), /on the invite list|Invite-only/);
+    for (const sel of ['#bracketPick', '#mybracket', '#chatList', '#trashtalk', '#lbTable', '#leaderboard', '#statusBanner:not([hidden])'])
+      assert.equal(await page.locator(sel).count(), 0, sel + ' must not be rendered');
+    assert.equal(await page.locator('.topnav a[data-live]:not([hidden])').count(), 0, 'live nav links hidden');
+    const pts = await page.evaluate(() => [...document.querySelectorAll('#ptsTable tbody tr')].map(tr => [...tr.cells].map(c => c.textContent)));
+    assert.deepEqual(pts, [
+      ['First Round', '1', '4', '4'], ['Quarterfinals', '2', '4', '8'], ['Semifinals', '4', '2', '8'],
+      ['National Championship', '8', '1', '8'], ['Perfect bracket', '', '11', '28']]);
+    assert.match(await text(page, '#rulesBody'), /closest to the actual total wins, whether it was over or under/);
+    assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /\$|venmo|buy-in|payout/i, 'landing never mentions money');
+    await page.context().close();
+  });
+
+  test('countdown reaching zero switches to the live site by itself (fake clock, no reload)', async () => {
+    const t0 = Date.now();
+    await setConfig(env, OPEN, { launch: 120e3 });                 // opens in 2 minutes (real time)
+    const page = await openPage(undefined, { expect: 'landing', beforeGoto: p => p.clock.install({ time: t0 }) });
+    await page.evaluate(() => { window.__noReload = 'still here'; });
+    assert.equal(await page.locator('#bracketPick').count(), 0);
+    await page.clock.setSystemTime(t0 + 125e3);                    // the page now believes 2m05s have passed
+    await waitFor(page, () => document.body.dataset.view === 'site', undefined, { timeout: 10000 });
+    assert.equal(await page.evaluate(() => window.__noReload), 'still here', 'switched without a reload');
+    assert.equal(await page.locator('#bracketPick').count(), 1);
+    assert.match(await text(page, '#statusBanner'), /Entries are open/);
+    await page.context().close();
+  });
+
+  test('invite link: joins (members doc), strips ?k from the address bar, shows the live site', async () => {
+    await setConfig(env, OPEN);
+    const before = (await dbDocs('members')).length;
+    const page = await openPage();
+    assert.equal(await page.evaluate(() => location.search), '?emulator', 'k removed from the URL');
+    assert.equal(await page.evaluate(() => localStorage.getItem('cfp:invite')), INVITE);
+    assert.equal((await dbDocs('members')).length, before + 1);
+    assert.ok(await page.locator('#bracketPick').isVisible());
+    await page.context().close();
+  });
+
+  test('no code = landing only (even after launch); a wrong code is refused and not remembered', async () => {
+    await setConfig(env, OPEN);
+    const before = (await dbDocs('members')).length;
+    const page = await openPage(undefined, { k: null, expect: 'landing' });
+    assert.match(await text(page, '#landNote'), /This pool is invite-only\. Use the link you were texted\./);
+    assert.equal(await page.locator('#bracketPick, #chatList, #lbTable').count(), 0);
+    await page.context().close();
+
+    const bad = await openPage(undefined, { k: 'WRONGCODE9', expect: 'landing' });
+    await waitFor(bad, () => /invite-only/.test((document.getElementById('landNote') || {}).textContent || ''));
+    assert.equal(await bad.evaluate(() => localStorage.getItem('cfp:invite')), null);
+    assert.equal(await bad.locator('#bracketPick, #chatList, #lbTable').count(), 0);
+    assert.equal((await dbDocs('members')).length, before, 'no member doc for a wrong code');
+    await bad.context().close();
+  });
+
+  test('admin sees the full site with an "Admin preview" label before launch', async () => {
+    await setConfig(env, OPEN, { launch: 3600e3 });
+    const page = await openPage(undefined, { k: null, expect: 'landing' });
+    await page.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(page, () => document.body.dataset.view === 'site');
+    assert.ok(await page.locator('#adminPreview').isVisible());
+    assert.match(await text(page, '#adminPreview'), /Admin preview.*countdown/);
+    assert.ok(await page.locator('#bracketPick').isVisible());
+    await page.context().close();
+  });
+
+  test('admin Pool settings: invite code, launch time, house rules, member count, reset field', async () => {
+    await setConfig(env, OPEN);
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'official/main'), { picks: { r89: 8 }, finalTotal: null, updatedAt: Timestamp.now() }));
+    const page = await openPage(undefined, { k: null, expect: 'landing' });
+    await page.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(page, () => document.getElementById('inviteCode').textContent === 'TESTK2345M');
+    await waitFor(page, () => /^\d+$/.test(document.getElementById('memberCount').textContent));
+    assert.ok(Number(await text(page, '#memberCount')) >= 1);
+
+    await page.click('#btnNewCode');
+    await waitFor(page, () => /New code saved/.test(document.getElementById('inviteMsg').textContent));
+    const code = (await dbDocs('secrets')).find(d => d.id === 'invite').code;
+    assert.match(code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{10}$/);
+    assert.notEqual(code, INVITE);
+    assert.equal(await text(page, '#inviteCode'), code);
+    assert.ok((await page.inputValue('#inviteLink')).endsWith('/?k=' + code));
+
+    await page.fill('#inpOpensAt', '2026-12-06T12:00:00-05:00');
+    await page.click('#btnSaveLaunch');
+    await waitFor(page, () => /Saved/.test(document.getElementById('launchMsg').textContent));
+    assert.equal((await dbDocs('config')).find(d => d.id === 'launch').opensAt.toMillis(), Date.parse('2026-12-06T12:00:00-05:00'));
+    await setLaunch(env, -3600e3);   // put it back in the past for the next checks
+
+    const house = 'Payout notes go here\n<b>not bold</b> https://example.com';
+    await page.fill('#inpHouseRules', house);
+    await page.click('#btnSaveHouse');
+    await waitFor(page, () => /Saved/.test(document.getElementById('houseMsg').textContent));
+    const member = await openPage(undefined, { k: code });   // the new link works
+    await waitFor(member, () => !document.getElementById('houseRules').hidden);
+    assert.equal(await text(member, '#houseRulesText'), house);
+    assert.equal(await member.locator('#houseRulesText b, #houseRulesText a').count(), 0, 'plain text only');
+    await member.context().close();
+    const oldLink = await openPage(undefined, { k: INVITE, expect: 'landing' });   // the rotated-out code no longer joins
+    await oldLink.context().close();
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'secrets/invite'), { code: INVITE }));
+
+    await page.click('#btnResetField');
+    await waitFor(page, () => /Field reset/.test(document.getElementById('fieldMsg').textContent));
+    const cfgIds = (await dbDocs('config')).map(d => d.id).sort();
+    assert.deepEqual(cfgIds, ['launch', 'rules'], 'config/main deleted, launch + rules kept');
+    assert.equal((await dbDocs('official')).length, 0);
+    await page.context().close();
+  });
+
+  test('Rules & Scoring starts closed on phones and open on desktop', async () => {
+    await setConfig(env, OPEN, { launch: 3600e3 });
+    const m = await openPage({ width: 390, height: 844 }, { expect: 'landing' });
+    assert.equal(await m.evaluate(() => document.getElementById('rulesBox').open), false);
+    await m.click('#rulesBox summary');
+    assert.equal(await m.evaluate(() => document.getElementById('rulesBox').open), true);
+    assert.ok(await m.evaluate(() => document.documentElement.scrollWidth <= 390));
+    await m.context().close();
+    const d = await openPage(undefined, { expect: 'landing' });
+    assert.equal(await d.evaluate(() => document.getElementById('rulesBox').open), true);
+    await d.context().close();
   });
 });

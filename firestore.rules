@@ -9,8 +9,21 @@ service cloud.firestore {
         && request.auth.token.email == 'nickydollars@gmail.com';
     }
     function cfgPath() { return /databases/$(database)/documents/config/main; }
+    function launchPath() { return /databases/$(database)/documents/config/launch; }
+    function invitePath() { return /databases/$(database)/documents/secrets/invite; }
+
+    // Invite-only: a member is a signed-in user who joined with the current invite code (see /members).
+    function isMember() {
+      return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid));
+    }
+    function canPlay() { return isMember() || isAdmin(); }
+
+    // No launch time set = launched (so an admin who never sets one is not locked out).
+    function launched() {
+      return !exists(launchPath()) || request.time >= get(launchPath()).data.opensAt;
+    }
     function entriesOpen() {
-      return exists(cfgPath()) && request.time < get(cfgPath()).data.deadline;
+      return exists(cfgPath()) && request.time < get(cfgPath()).data.deadline && launched();
     }
     function locked() {
       return exists(cfgPath()) && request.time >= get(cfgPath()).data.deadline;
@@ -28,25 +41,43 @@ service cloud.firestore {
             || (request.resource.data.tiebreak is int && request.resource.data.tiebreak >= 0 && request.resource.data.tiebreak <= 400));
     }
 
+    // config/main (field + deadline), config/launch (opensAt), config/rules (house rules text): public read, admin write.
     match /config/{doc}   { allow read: if true; allow write: if isAdmin(); }
     match /official/{doc} { allow read: if true; allow write: if isAdmin(); }
 
+    // secrets/invite { code }: only the admin can see or change it. Rules may still get() it.
+    match /secrets/{doc}  { allow read, write: if isAdmin(); }
+
+    // members/{uid}: created by the user themself, only with the current invite code. Never edited.
+    match /members/{uid} {
+      allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code','ts'])
+        && request.resource.data.code is string
+        && exists(invitePath())
+        && request.resource.data.code == get(invitePath()).data.code
+        && request.resource.data.ts == request.time;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
     match /brackets/{id} {
-      allow get: if true;
-      allow list: if locked() || isAdmin();
-      allow create: if isAdmin() || (signedIn() && entriesOpen() && validBracket());
-      allow update: if isAdmin() || (signedIn() && entriesOpen() && validBracket()
+      allow get: if canPlay();
+      allow list: if isAdmin() || (locked() && isMember());
+      allow create: if isAdmin() || (isMember() && entriesOpen() && validBracket());
+      allow update: if isAdmin() || (isMember() && entriesOpen() && validBracket()
                        && request.resource.data.slot == resource.data.slot);
       allow delete: if isAdmin();
     }
 
     match /payments/{id} {
       allow read: if isAdmin();
-      allow create: if isAdmin() || (signedIn() && entriesOpen()
+      allow create: if isAdmin() || (isMember() && entriesOpen()
         && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts'])
         && isStr(request.resource.data.venmo, 60) && isStr(request.resource.data.name, 40)
         && request.resource.data.ts == request.time);
-      allow update: if isAdmin() || (signedIn() && entriesOpen()
+      allow update: if isAdmin() || (isMember() && entriesOpen()
         && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts'])
         && request.resource.data.venmo == resource.data.venmo
         && isStr(request.resource.data.name, 40)
@@ -55,8 +86,8 @@ service cloud.firestore {
     }
 
     match /chat/{msg} {
-      allow read: if true;
-      allow create: if signedIn()
+      allow read: if canPlay();
+      allow create: if canPlay()
         && request.resource.data.keys().hasOnly(['text','author','ts'])
         && isStr(request.resource.data.text, 280) && isStr(request.resource.data.author, 40)
         && request.resource.data.ts == request.time;
