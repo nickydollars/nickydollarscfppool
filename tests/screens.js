@@ -20,12 +20,12 @@ function randomPicks(bias) {
   }
   return p;
 }
-const people = [['Jordan Lee', 'Chalk Walk'], ['Sam Rivera', ''], ['Alex Kim', 'Cinderella Story'], ['Taylor Brooks', ''], ['Morgan Diaz', 'Upset City'], ['Casey Nguyen', '']];
+const people = [['Jordan Lee', 'Chalk Walk', 1], ['Nick', 'Main Bracket', 1], ['Nick', 'Wild Card', 2], ['Sam Rivera', '', 1], ['Alex Kim', 'Cinderella Story', 1], ['Taylor Brooks', '', 1], ['Morgan Diaz', 'Upset City', 1], ['Casey Nguyen with a Long Name', 'An Extremely Long Bracket Name', 1]];
 await setConfig(env, OPEN);
 await env.withSecurityRulesDisabled(async ctx => {
   const db = ctx.firestore();
-  for (const [i, [name, bn]] of people.entries()) {
-    await setDoc(doc(db, 'brackets', expectedId('demo' + i, 1)), { name, bracketName: bn || name, slot: 1, picks: randomPicks(0.75 - i * 0.07), tiebreak: 40 + i * 4, ts: Timestamp.fromMillis(Date.now() - (6 - i) * 3600e3) });
+  for (const [i, [name, bn, slot]] of people.entries()) {
+    await setDoc(doc(db, 'brackets', expectedId('demo' + i, slot)), { name, ...(bn ? { bracketName: bn } : {}), slot, picks: randomPicks(0.75 - i * 0.06), tiebreak: 40 + i * 4, ts: Timestamp.fromMillis(Date.now() - (9 - i) * 3600e3) });
   }
   const lines = [['Jordan Lee', 'Chalk wins championships. Book it.'], ['Sam Rivera', 'Chalk Walk is about to get walked.'], ['Alex Kim', 'Boise State to the title. You heard it here first 🐎'],
     ['Morgan Diaz', 'Alex, that is the most unhinged pick I have ever seen'], ['Taylor Brooks', 'Who else has Texas going out early?'], ['Jordan Lee', 'Nobody, Taylor. Nobody.']];
@@ -40,6 +40,7 @@ async function shoot(name, viewport) {
   await waitFor(page, () => document.querySelectorAll('#chatList .cm').length > 0);
   await page.waitForTimeout(800);
   await page.screenshot({ path: OUT + name + '-full.png', fullPage: true });
+  await page.locator('#leaderboard').screenshot({ path: OUT + name + '-leaderboard.png' });
   const nav = await page.evaluate(() => { const n = document.querySelector('.topnav .navin'); return { scroll: n.scrollWidth, client: n.clientWidth, h: document.querySelector('.topnav').offsetHeight }; });
   await page.click('.topnav a[data-sec="mybracket"]');
   await page.waitForTimeout(1200);

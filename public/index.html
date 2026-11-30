@@ -146,7 +146,12 @@
   table.lb th{ font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:11px; letter-spacing:.05em; color:var(--gold-bright); border-bottom:1px solid var(--line); }
   table.lb tr:nth-child(even){ background:rgba(255,255,255,0.03); }
   table.lb tbody tr{ cursor:pointer; }
-  table.lb tbody tr:hover{ background:rgba(240,192,64,0.12); }
+  table.lb tbody tr:hover, table.lb tbody tr:focus-visible{ background:rgba(240,192,64,0.12); }
+  table.lb tbody tr:focus-visible{ outline:2px solid var(--gold-bright); outline-offset:-2px; }
+  .lb-name{ display:block; }
+  .lb-sub{ display:none; font-size:12px; color:rgba(246,243,234,0.55); margin-top:2px; }
+  .lb-sub.show{ display:block; }
+  .chip-sub{ opacity:.75; font-weight:400; }
   .pill{ display:inline-block; background:var(--gold-bright); color:var(--navy); border-radius:20px; padding:3px 11px; font-weight:700; font-size:13.5px; }
   .small{ font-size:13px; color:rgba(246,243,234,0.55); }
   .chip{ font-family:'Oswald',sans-serif; letter-spacing:.04em; font-size:13px; padding:8px 14px; border-radius:20px; cursor:pointer;
@@ -198,7 +203,10 @@
     .champion-col{ margin-top:24px; }
     .trophy-card{ padding:24px 16px; }
     .cfgrow{ grid-template-columns:36px 1fr 52px; }
-    table.lb th, table.lb td{ padding:9px 8px; font-size:14px; }
+    table.lb th, table.lb td{ padding:9px 6px; font-size:14px; }
+    table.lb .lb-bn{ display:none; }          /* bracket name moves under the person's name */
+    table.lb .lb-sub{ display:block; }
+    table.lb td{ overflow-wrap:anywhere; }
   }
 
   @media print{
@@ -265,10 +273,10 @@
       <div id="lbLive" style="display:none;">
         <div class="adminnote" id="lbAdminNote" style="display:none;">Admin preview: everyone else sees this once entries lock.</div>
         <table class="lb" id="lbTable">
-          <thead><tr><th>#</th><th>Name</th><th>Champion Pick</th><th>Pts</th><th>Max</th></tr></thead>
+          <thead><tr><th>#</th><th>Name</th><th class="lb-bn">Bracket</th><th>Champion Pick</th><th>Pts</th><th>Max</th></tr></thead>
           <tbody></tbody>
         </table>
-        <div class="small" style="margin-top:10px;">"Max" is the most points that entry can still reach. Click a name to see their bracket. Ties are broken by closest title-game total.</div>
+        <div class="small" style="margin-top:10px;">"Max" is the most points that entry can still reach. Click a row to see that bracket's picks. Ties are broken by closest title-game total.</div>
       </div>
     </div>
   </section>
@@ -290,7 +298,7 @@
 
 <div id="lbDetailWrap" class="secwrap" style="display:none;">
   <div class="adminbar" style="padding:0 16px;">
-    <strong id="lbDetailName"></strong>
+    <div><strong id="lbDetailName"></strong> <span class="small" id="lbDetailMeta"></span></div>
     <button class="btn btn-ghost" id="btnCloseLbDetail">Close</button>
   </div>
   <div class="scrollwrap"><div class="bracket" id="bracketLbDetail"></div></div>
@@ -390,7 +398,7 @@
       </div>
       <div class="small" id="submissionsStatus" style="margin-top:6px;"></div>
       <div class="tablewrap"><table class="log" id="submissionsTable">
-        <thead><tr><th>Bracket</th><th>Venmo</th><th>Submitted</th><th>Champion</th><th>Tiebreak</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Bracket</th><th>Venmo</th><th>Submitted</th><th>Champion</th><th>Tiebreak</th><th></th></tr></thead>
         <tbody></tbody>
       </table></div>
       <div id="submissionDetailWrap" style="display:none; margin-top:18px;">
