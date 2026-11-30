@@ -94,6 +94,9 @@
   table.lb tbody tr:hover{ background:rgba(240,192,64,0.12); }
   .pill{ display:inline-block; background:var(--gold-bright); color:var(--navy); border-radius:20px; padding:3px 11px; font-weight:700; font-size:13.5px; }
   .small{ font-size:13px; color:rgba(246,243,234,0.55); }
+  .chip{ font-family:'Oswald',sans-serif; letter-spacing:.04em; font-size:13px; padding:8px 14px; border-radius:20px; cursor:pointer;
+    background:rgba(255,255,255,0.06); color:var(--chalk); border:1px solid var(--line); }
+  .chip.on{ background:var(--gold-bright); color:var(--navy); border-color:var(--gold-bright); font-weight:700; }
 
   .pingate{ max-width:360px; margin:60px auto; text-align:center; padding:30px 24px; background:rgba(255,255,255,0.05); border:1px solid var(--line); border-radius:14px; }
   .pingate input{ width:100%; padding:12px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,0.08); color:var(--chalk); font-size:18px; text-align:center; letter-spacing:.2em; margin:14px 0; }
@@ -180,16 +183,20 @@
   <div class="entrybar">
     <div class="field"><label>Your name</label><input id="inpName" placeholder="First and Last"></div>
     <div class="field"><label>Your Venmo handle</label><input id="inpVenmo" placeholder="@yourhandle"></div>
+    <div class="field" style="flex-basis:100%;"><label>Bracket name (optional — handy if you enter more than one)</label>
+      <input id="inpBn" placeholder="e.g. Chalk Bracket, Upset Special"></div>
     <div class="field" style="flex-basis:100%;"><label>Tiebreaker — total combined points in the title game</label>
       <input id="inpTb" type="number" min="0" max="200" inputmode="numeric" placeholder="e.g. 54"></div>
   </div>
   <div class="actionbar">
     <button class="btn btn-primary" id="btnSave">Save My Bracket</button>
-    <button class="btn btn-ghost" id="btnLoad">Load Saved Bracket</button>
+    <button class="btn btn-ghost" id="btnLoad">Find My Brackets</button>
+    <button class="btn btn-ghost" id="btnNew">+ New Bracket</button>
     <button class="btn btn-ghost" id="btnReset">Reset Picks</button>
     <button class="btn btn-ghost" id="btnPrint">Print Bracket</button>
     <span class="progress" id="progressText"></span>
   </div>
+  <div class="actionbar" id="myList" style="margin-top:8px;"></div>
   <div class="msg" id="saveMsg"></div>
   <div class="small" style="text-align:center; margin-top:8px; padding:0 16px;">Pick every game from the first round through the national championship. Seeds 1–4 have a first-round bye. The bracket is fixed — no re-seeding.</div>
 
@@ -261,13 +268,22 @@
     <div class="scrollwrap"><div class="bracket" id="bracketAdmin"></div></div>
 
     <div class="panelwrap">
+      <h3 class="sec">3 · Payments to collect</h3>
+      <div class="small" id="payStatus">Loads with submissions below.</div>
+      <table class="log" id="payTable">
+        <thead><tr><th>Venmo</th><th>Name</th><th>Brackets</th><th>Owed</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="panelwrap">
       <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-        <h3 class="sec" style="margin:0;">3 · All Submissions</h3>
+        <h3 class="sec" style="margin:0;">4 · All Submissions</h3>
         <button class="btn btn-ghost" id="btnLoadSubmissions">Refresh Submissions</button>
       </div>
       <div class="small" id="submissionsStatus" style="margin-top:6px;"></div>
       <table class="log" id="submissionsTable">
-        <thead><tr><th>Name</th><th>Venmo</th><th>Submitted</th><th>Champion</th><th>Tiebreak</th><th></th></tr></thead>
+        <thead><tr><th>Bracket</th><th>Venmo</th><th>Submitted</th><th>Champion</th><th>Tiebreak</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
       <div id="submissionDetailWrap" style="display:none; margin-top:18px;">
@@ -290,6 +306,8 @@ const VIP_CODE  = '5153';                      // ?vip=5153 bypasses the entry l
 const DEFAULT_DEADLINE = '2026-12-18T20:00:00-05:00'; // first kickoff (Fri Dec 18, 8pm ET)
 const PTS = { R1:1, QF:2, SF:4, F:8 };         // points per correct game, by round
 const KEY_PREFIX = 'cfp:';                     // keeps this pool separate from the World Cup rows in Airtable
+const MAX_BRACKETS = 5;                        // brackets one Venmo account may enter
+const ENTRY_FEE = 10;                          // $ per bracket — only shown in the Admin payments table
 
 const ROUND_META = {
   R1:{ label:'First Round',     sub:'Dec 18–19 · on campus' },
@@ -439,6 +457,14 @@ async function storeSet(key, value){
     return {ok:false, error:'Unexpected response: ' + text.slice(0,300)};
   }catch(e){ return {ok:false, error:'Network/JS error: ' + e.message}; }
 }
+async function storeBulk(prefix){   // every row under a prefix in ONE call (keeps Airtable usage low)
+  try{
+    const res = await fetch('/.netlify/functions/kv-bulk?prefix=' + encodeURIComponent(prefix));
+    if(!res.ok) return null;
+    const data = await res.json();
+    return {records: data.records || []};
+  }catch(e){ return null; }
+}
 async function storeList(prefix){
   try{
     const res = await fetch('/.netlify/functions/kv-list?prefix=' + encodeURIComponent(prefix));
@@ -494,8 +520,36 @@ function setSaveMsg(cls, text){
   top.className = cls; top.textContent = text;
   if(bottom){ bottom.className = cls + ' msg-bottom'; bottom.textContent = text; }
 }
-function bracketKey(){
-  return KEY_PREFIX + 'bracket:' + slug(document.getElementById('inpName').value) + '_' + slug(document.getElementById('inpVenmo').value);
+/* One Venmo account can own several brackets: key = cfp:bracket:<venmo>_<number>.
+   (slug() never produces "_", so "<venmo>_" is an unambiguous prefix.) */
+let currentSlot = null;   // null = a new, unsaved bracket
+function venmoSlug(){ return slug(document.getElementById('inpVenmo').value); }
+function venmoPrefix(){ return KEY_PREFIX + 'bracket:' + venmoSlug() + '_'; }
+function bracketKey(slot){ return venmoPrefix() + slot; }
+
+async function showMyBrackets(){
+  const list = await storeList(venmoPrefix());
+  if(list === null) return null;
+  const recs = [];
+  for(const key of list.keys){ const r = await storeGet(key); if(r && r.value) recs.push(JSON.parse(r.value)); }
+  recs.sort((a,b) => (a.slot||0) - (b.slot||0));
+  const el = document.getElementById('myList');
+  el.innerHTML = recs.map(d => '<button class="chip' + (d.slot === currentSlot ? ' on' : '') + '" data-slot="' + d.slot + '">#' + d.slot + ' ' + esc(d.bracketName || d.name) + '</button>').join('');
+  el.querySelectorAll('.chip').forEach(chip => chip.onclick = function(){ loadBracketData(recs.find(d => String(d.slot) === chip.dataset.slot)); });
+  return recs;
+}
+function loadBracketData(d){
+  Object.keys(myPicks).forEach(k => delete myPicks[k]);
+  Object.assign(myPicks, d.picks || {});
+  cleanPicks(myPicks);
+  currentSlot = d.slot;
+  document.getElementById('inpName').value = d.name || '';
+  document.getElementById('inpBn').value = d.bracketName || '';
+  document.getElementById('inpTb').value = d.tiebreak != null ? d.tiebreak : '';
+  renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+  updateProgress();
+  document.querySelectorAll('#myList .chip').forEach(c => c.classList.toggle('on', c.dataset.slot === String(d.slot)));
+  setSaveMsg('msg ok', 'Loaded bracket #' + d.slot + (d.ts ? (' (saved ' + fmtET(d.ts) + ')') : '') + '.');
 }
 
 document.getElementById('btnReset').onclick = function(){
@@ -517,27 +571,38 @@ document.getElementById('btnSave').onclick = async function(){
   if(done < TOTAL_MATCHES){ setSaveMsg('msg err', 'Pick all ' + TOTAL_MATCHES + ' games first — you have ' + done + ' so far.'); return; }
   setSaveMsg('msg', 'Saving...');
   const now = Date.now();
-  const res = await storeSet(bracketKey(), JSON.stringify({name:name, venmo:venmo, picks:myPicks, tiebreak:Number(tbRaw), ts:now}));
-  setSaveMsg(res.ok ? 'msg ok' : 'msg err', res.ok ? ('Saved! "' + name + '" locked in at ' + fmtET(now) + '. You can reload and change it until entries close.') : ('Save failed: ' + res.error));
+  if(currentSlot == null){   // brand-new bracket: take the next free number for this Venmo
+    const list = await storeList(venmoPrefix());
+    if(list === null){ setSaveMsg('msg err', 'Could not check your existing brackets — please try again.'); return; }
+    const nums = list.keys.map(k => parseInt(k.split('_').pop(), 10)).filter(n => !isNaN(n));
+    if(nums.length >= MAX_BRACKETS){ setSaveMsg('msg err', 'That Venmo already has ' + MAX_BRACKETS + ' brackets — the maximum. Use "Find My Brackets" to edit one.'); return; }
+    currentSlot = nums.length ? Math.max.apply(null, nums) + 1 : 1;
+  }
+  const bn = document.getElementById('inpBn').value.trim() || (currentSlot === 1 ? name : name + ' #' + currentSlot);
+  const res = await storeSet(bracketKey(currentSlot), JSON.stringify({name:name, venmo:venmo, bracketName:bn, slot:currentSlot, picks:myPicks, tiebreak:Number(tbRaw), ts:now}));
+  if(!res.ok){ setSaveMsg('msg err', 'Save failed: ' + res.error); return; }
+  setSaveMsg('msg ok', 'Saved bracket #' + currentSlot + ' "' + bn + '" at ' + fmtET(now) + '. Tap "+ New Bracket" to enter another, or edit this one until entries close.');
+  showMyBrackets();
 };
 document.getElementById('btnSaveBottom').onclick = document.getElementById('btnSave').onclick;
 
 document.getElementById('btnLoad').onclick = async function(){
-  const name = document.getElementById('inpName').value.trim();
-  const venmo = document.getElementById('inpVenmo').value.trim();
-  if(!name || !venmo){ setSaveMsg('msg err', 'Enter your name and Venmo handle, then load.'); return; }
-  setSaveMsg('msg', 'Loading...');
-  const res = await storeGet(bracketKey());
-  if(res && res.value){
-    const data = JSON.parse(res.value);
-    Object.keys(myPicks).forEach(k => delete myPicks[k]);
-    Object.assign(myPicks, data.picks);
-    cleanPicks(myPicks);
-    document.getElementById('inpTb').value = data.tiebreak != null ? data.tiebreak : '';
-    renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
-    updateProgress();
-    setSaveMsg('msg ok', 'Loaded your saved bracket' + (data.ts ? (' (saved ' + fmtET(data.ts) + ')') : '') + '.');
-  } else setSaveMsg('msg err', 'No saved bracket found for that name + Venmo.');
+  if(!venmoSlug()){ setSaveMsg('msg err', 'Enter your Venmo handle first, then tap Find My Brackets.'); return; }
+  setSaveMsg('msg', 'Looking...');
+  const recs = await showMyBrackets();
+  if(recs === null) setSaveMsg('msg err', 'Could not reach the database — please try again.');
+  else if(!recs.length) setSaveMsg('msg err', 'No saved brackets found for that Venmo handle.');
+  else if(recs.length === 1) loadBracketData(recs[0]);
+  else setSaveMsg('msg ok', 'Found ' + recs.length + ' brackets — tap one above to open it.');
+};
+document.getElementById('btnNew').onclick = function(){
+  currentSlot = null;
+  Object.keys(myPicks).forEach(k => delete myPicks[k]);
+  document.getElementById('inpBn').value = ''; document.getElementById('inpTb').value = '';
+  document.querySelectorAll('#myList .chip').forEach(c => c.classList.remove('on'));
+  renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+  updateProgress();
+  setSaveMsg('msg', 'Starting a new bracket. Make your picks, then Save.');
 };
 
 document.getElementById('btnPrint').onclick = function(){
@@ -597,18 +662,18 @@ async function refreshLeaderboard(){
   const status = document.getElementById('boardStatus');
   const tbody = document.querySelector('#lbTable tbody');
   status.textContent = 'Loading entries...';
-  const list = await storeList(KEY_PREFIX + 'bracket:');
-  const offRes = await storeGet(KEY_PREFIX + 'official');
-  let offData = (offRes && offRes.value) ? JSON.parse(offRes.value) : {};
+  const bulk = await storeBulk(KEY_PREFIX);   // one database call for brackets + official results
+  if(!bulk){ status.textContent = 'Could not reach the database — will retry.'; return; }
+  const offRec = bulk.records.find(r => r.key === KEY_PREFIX + 'official');
+  let offData = offRec ? JSON.parse(offRec.value) : {};
   lbOfficial = offData.picks || {};
-  if(!list || !list.keys.length){ tbody.innerHTML = ''; lbEntries = []; status.textContent = 'No brackets saved yet.'; return; }
+  const bracketRecs = bulk.records.filter(r => r.key.startsWith(KEY_PREFIX + 'bracket:') && r.value);
+  if(!bracketRecs.length){ tbody.innerHTML = ''; lbEntries = []; status.textContent = 'No brackets saved yet.'; return; }
   const entries = [];
-  for(const key of list.keys){
-    const r = await storeGet(key);
-    if(!(r && r.value)) continue;
+  for(const r of bracketRecs){
     const d = JSON.parse(r.value);
     const s = scoreEntry(d.picks || {}, lbOfficial);
-    entries.push({name:d.name, venmo:d.venmo, picks:d.picks || {}, tiebreak:d.tiebreak, ts:d.ts, points:s.points, max:s.max});
+    entries.push({name:d.bracketName || d.name, venmo:d.venmo, picks:d.picks || {}, tiebreak:d.tiebreak, ts:d.ts, points:s.points, max:s.max});
   }
   rankEntries(entries, offData.finalTotal != null ? offData.finalTotal : null);
   lbEntries = entries;
@@ -707,18 +772,32 @@ document.getElementById('btnSaveResults').onclick = async function(){
   if(res.ok) document.getElementById('lastUpdated').textContent = 'Last updated: ' + new Date().toLocaleString();
 };
 
+function renderPayments(rows){   // who owes what — one line per Venmo account, however many brackets they entered
+  const by = {};
+  rows.forEach(d => {
+    const k = slug(d.venmo);
+    (by[k] = by[k] || {venmo:d.venmo, names:new Set(), n:0}).n++;
+    by[k].names.add(d.name);
+  });
+  const list = Object.values(by).sort((a,b) => b.n - a.n);
+  const total = list.reduce((s,x) => s + x.n, 0);
+  document.getElementById('payStatus').textContent = list.length + ' Venmo account' + (list.length===1?'':'s') + ' · ' + total + ' bracket' + (total===1?'':'s') + ' · $' + (total*ENTRY_FEE) + ' expected at $' + ENTRY_FEE + ' each';
+  document.querySelector('#payTable tbody').innerHTML = list.map(x =>
+    '<tr><td>' + esc(x.venmo) + '</td><td>' + esc([...x.names].join(', ')) + '</td><td>' + x.n + '</td><td>$' + (x.n*ENTRY_FEE) + '</td></tr>').join('');
+}
 async function loadSubmissions(){
   const status = document.getElementById('submissionsStatus');
   const tbody = document.querySelector('#submissionsTable tbody');
   status.textContent = 'Loading submissions...'; tbody.innerHTML = '';
-  const list = await storeList(KEY_PREFIX + 'bracket:');
-  if(!list || !list.keys.length){ status.textContent = 'No brackets submitted yet.'; return; }
-  const rows = [];
-  for(const key of list.keys){ const r = await storeGet(key); if(r && r.value) rows.push(JSON.parse(r.value)); }
+  const bulk = await storeBulk(KEY_PREFIX + 'bracket:');
+  if(!bulk){ status.textContent = 'Could not reach the database.'; return; }
+  const rows = bulk.records.filter(r => r.value).map(r => JSON.parse(r.value));
+  if(!rows.length){ status.textContent = 'No brackets submitted yet.'; renderPayments([]); return; }
   rows.sort((a,b) => (a.ts||0) - (b.ts||0));
   status.textContent = rows.length + ' bracket' + (rows.length===1?'':'s') + ' submitted';
+  renderPayments(rows);
   tbody.innerHTML = rows.map((d,i) =>
-    '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.venmo) + '</td><td>' + (d.ts ? fmtET(d.ts) : '—') + '</td><td>' +
+    '<tr><td>' + esc(d.bracketName || d.name) + '</td><td>' + esc(d.venmo) + '</td><td>' + (d.ts ? fmtET(d.ts) : '—') + '</td><td>' +
     esc(d.picks && d.picks.final ? teamOf(d.picks.final).name : '—') + '</td><td>' + (d.tiebreak != null ? esc(d.tiebreak) : '—') +
     '</td><td><button class="btn btn-ghost" data-idx="' + i + '" style="padding:4px 10px; font-size:10.5px;">View</button></td></tr>').join('');
   tbody.querySelectorAll('button[data-idx]').forEach(btn => btn.onclick = function(){
