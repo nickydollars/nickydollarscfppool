@@ -79,7 +79,7 @@ describe('app against the emulators', () => {
       assert.ok(b.ts instanceof Timestamp);
     }
     assert.equal(brackets.find(b => b.slot === 2).bracketName, 'Upset Special');
-    assert.equal(brackets.find(b => b.slot === 1).bracketName, 'Pat Doe');
+    assert.equal(brackets.find(b => b.slot === 1).bracketName, undefined, 'blank bracket name is not auto-filled');
     const payments = await dbDocs('payments');
     assert.equal(payments.length, 2);
     assert.ok(payments.every(p => p.venmo === '@tester' && p.bracketId === p.id));
@@ -173,6 +173,9 @@ describe('app against the emulators', () => {
     await waitFor(page, () => document.querySelectorAll('#payTable tbody tr').length === 1);
     assert.match(await text(page, '#payTable tbody tr'), /@tester.*2.*\$20/s);
     await waitFor(page, () => document.querySelectorAll('#submissionsTable tbody tr').length === 2);
+    const sub = await page.locator('#submissionsTable tbody tr').allTextContents();
+    assert.ok(sub.some(r => r.startsWith('Pat DoeUpset Special')) && sub.some(r => r.startsWith('Pat DoeBracket 1')), 'submissions: person, then bracket');
+    await waitFor(page, () => document.querySelectorAll('#submissionsTable tbody tr').length === 2);
     assert.equal(await page.inputValue('input[data-seed="1"]'), 'Oregon');
     await waitFor(page, () => document.querySelectorAll('.cm-del').length === 2);
     await page.locator('.cm-del').first().click();
@@ -205,5 +208,45 @@ describe('app against the emulators', () => {
     assert.ok(cfg.deadline instanceof Timestamp);
     assert.equal(cfg.deadline.toMillis(), Date.parse('2026-12-18T20:00:00-05:00'));
     await page.context().close();
+  });
+
+  test('leaderboard: person in Name, bracket label in Bracket; mobile stacks them without horizontal scroll', async () => {
+    await setConfig(env, LOCKED);
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore();
+      const p = { r89: 9, r710: 10, r611: 11, r512: 12, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
+      await setDoc(doc(db, 'brackets', expectedId('nick', 1)), { name: 'Nick', bracketName: 'Main Bracket', slot: 1, picks: p, tiebreak: 50, ts: Timestamp.now() });
+      await setDoc(doc(db, 'brackets', expectedId('nick', 2)), { name: 'Nick', bracketName: 'Wild Card', slot: 2, picks: { ...p, final: 2 }, tiebreak: 61, ts: Timestamp.now() });
+    });
+    const page = await openPage();
+    await waitFor(page, () => document.querySelectorAll('#lbTable tbody tr').length === 4);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#lbTable tbody tr')].map(tr => ({
+      name: tr.querySelector('.lb-name').textContent, bracket: tr.querySelector('td.lb-bn').textContent })));
+    const nick = rows.filter(r => r.name === 'Nick').map(r => r.bracket).sort();
+    assert.deepEqual(nick, ['Main Bracket', 'Wild Card']);
+    assert.ok(rows.some(r => r.name === 'Pat Doe' && r.bracket === 'Bracket 1'), 'unnamed bracket falls back to "Bracket <slot>"');
+    assert.ok(rows.every(r => r.name !== r.bracket));
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#lbTable thead th')].map(t => t.textContent)), ['#', 'Name', 'Bracket', 'Champion Pick', 'Pts', 'Max']);
+    assert.ok(!(await page.locator('#lbTable .lb-sub').first().isVisible()), 'desktop: bracket only in its own column');
+    // whole row opens the picks view, heading "<Name> - <Bracket name>"
+    await page.locator('#lbTable tbody tr', { hasText: 'Wild Card' }).locator('td').last().click();
+    assert.equal(await text(page, '#lbDetailName'), 'Nick - Wild Card');
+    assert.equal(await text(page, '#lbDetailMeta'), 'Tiebreak: 61');
+    await page.context().close();
+
+    const m = await openPage({ width: 390, height: 844 });
+    await waitFor(m, () => document.querySelectorAll('#lbTable tbody tr').length === 4);
+    assert.ok(!(await m.locator('#lbTable th.lb-bn').isVisible()), 'mobile: Bracket column hidden');
+    const cell = m.locator('#lbTable tbody tr', { hasText: 'Wild Card' }).locator('td').nth(1);
+    assert.equal(await cell.locator('.lb-name').textContent(), 'Nick');
+    assert.ok(await cell.locator('.lb-sub').isVisible());
+    assert.equal(await cell.locator('.lb-sub').textContent(), 'Wild Card');
+    const overflow = await m.evaluate(() => {
+      const body = document.querySelector('#leaderboard .pane-body');
+      return { page: document.documentElement.scrollWidth, pane: body.scrollWidth - body.clientWidth };
+    });
+    assert.ok(overflow.page <= 390, 'page width ' + overflow.page);
+    assert.ok(overflow.pane <= 0, 'leaderboard pane overflows by ' + overflow.pane);
+    await m.context().close();
   });
 });

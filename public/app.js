@@ -207,6 +207,14 @@ async function bracketId(venmoS, slot){
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(venmoS + ':' + slot));
   return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2,'0')).join('').slice(0, 32);
 }
+/* Display label for a bracket: its own name, or "Bracket <slot>" when it has none.
+   Older saves stored the person's name (or "Name #2") as the bracket name; treat those as unnamed. */
+function bracketLabel(d){
+  const bn = (d.bracketName || '').trim(), slot = d.slot || 1;
+  if(!bn || bn === d.name || bn === d.name + ' #' + slot) return 'Bracket ' + slot;
+  return bn;
+}
+function personAndBracket(d){ return (d.name || '—') + ' - ' + bracketLabel(d); }
 function normVenmo(raw){ return '@' + String(raw || '').trim().replace(/^@+/, '').trim().toLowerCase(); }
 
 /* =====================================================================
@@ -281,7 +289,7 @@ async function fetchMyBrackets(vs){   // MAX_BRACKETS single-document reads, by 
 let myRecs = [];
 function renderMyList(){
   const el = $('myList');
-  el.innerHTML = myRecs.map(d => '<button class="chip' + (d.slot === currentSlot ? ' on' : '') + '" data-slot="' + d.slot + '">#' + d.slot + ' ' + esc(d.bracketName || d.name) + '</button>').join('');
+  el.innerHTML = myRecs.map(d => '<button class="chip' + (d.slot === currentSlot ? ' on' : '') + '" data-slot="' + d.slot + '">#' + d.slot + ' ' + esc(d.name) + ' · <span class="chip-sub">' + esc(bracketLabel(d)) + '</span></button>').join('');
   el.querySelectorAll('.chip').forEach(chip => chip.onclick = function(){ loadBracketData(myRecs.find(d => String(d.slot) === chip.dataset.slot)); });
 }
 async function showMyBrackets(){
@@ -295,7 +303,7 @@ function loadBracketData(d){
   cleanPicks(myPicks);
   currentSlot = d.slot; currentVenmoSlug = d.venmoSlug;
   $('inpName').value = d.name || '';
-  $('inpBn').value = d.bracketName || '';
+  $('inpBn').value = bracketLabel(d) === (d.bracketName || '').trim() ? d.bracketName : '';
   $('inpTb').value = d.tiebreak != null ? d.tiebreak : '';
   renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
   updateProgress();
@@ -345,8 +353,10 @@ async function saveBracket(){
       slot = 1; while(used.has(slot)) slot++;
     }
     const id = await bracketId(vs, slot);
-    const bn = ($('inpBn').value.trim() || (slot === 1 ? name : name + ' #' + slot)).slice(0, 40);
-    const bracket = {name:name, bracketName:bn, slot:slot, picks:{...myPicks}, tiebreak:tb, ts:serverTimestamp()};
+    const bnTyped = $('inpBn').value.trim().slice(0, 40);
+    const bracket = {name:name, slot:slot, picks:{...myPicks}, tiebreak:tb, ts:serverTimestamp()};
+    if(bnTyped) bracket.bracketName = bnTyped;   // optional; unnamed brackets display as "Bracket <slot>"
+    const bn = bracketLabel(bracket);
     const payment = {venmo:normVenmo(venmoRaw).slice(0, 60), name:name, slot:slot, bracketId:id, ts:serverTimestamp()};
     try{
       const batch = writeBatch(db);
@@ -389,7 +399,7 @@ $('btnNew').onclick = function(){
 
 $('btnPrint').onclick = function(){
   const name = $('inpName').value.trim(), venmo = $('inpVenmo').value.trim();
-  $('printWho').textContent = (name ? ('Bracket: ' + name + (venmo ? ' · ' + venmo : '')) : 'Name: ______________________   Venmo: ______________________') + '  ·  Printed ' + new Date().toLocaleString();
+  $('printWho').textContent = (name ? ('Name: ' + name + '  ·  Bracket: ' + ($('inpBn').value.trim() || 'Bracket ' + (currentSlot || 1)) + (venmo ? '  ·  ' + venmo : '')) : 'Name: ______________________   Venmo: ______________________') + '  ·  Printed ' + new Date().toLocaleString();
   document.querySelector('.print-only').style.display = 'block';
   window.print();
 };
@@ -481,20 +491,24 @@ function renderLeaderboard(){
   const tbody = document.querySelector('#lbTable tbody');
   const entries = lbBracketDocs.map(d => {
     const s = scoreEntry(d.picks || {}, lbOfficial);
-    return {label:d.bracketName || d.name, name:d.name, bracketName:d.bracketName, picks:d.picks || {}, tiebreak:d.tiebreak, ts:tsMs(d.ts), points:s.points, max:s.max};
+    return {name:d.name, bracketName:d.bracketName, bracket:bracketLabel(d), slot:d.slot, picks:d.picks || {}, tiebreak:d.tiebreak, ts:tsMs(d.ts), points:s.points, max:s.max};
   });
   rankEntries(entries, lbOfficialTotal);
   lbEntries = entries;
   if(!entries.length){ tbody.innerHTML = ''; $('boardStatus').textContent = 'No brackets saved yet.'; renderChat(); return; }
   tbody.innerHTML = entries.map((e,i) => {
     const champ = e.picks.final ? teamOf(e.picks.final).name : '—';
-    return '<tr data-idx="' + i + '"><td>' + (i+1) + '</td><td>' + esc(e.label) + '</td><td>' + esc(champ) +
+    return '<tr data-idx="' + i + '" tabindex="0" aria-label="' + esc(e.name + ', ' + e.bracket + ': view picks') + '"><td>' + (i+1) + '</td>' +
+      '<td><span class="lb-name">' + esc(e.name) + '</span><span class="lb-sub">' + esc(e.bracket) + '</span></td>' +
+      '<td class="lb-bn">' + esc(e.bracket) + '</td><td>' + esc(champ) +
       '</td><td><span class="pill">' + e.points + '</span></td><td>' + e.max + '</td></tr>';
   }).join('');
   tbody.querySelectorAll('tr').forEach(tr => {
+    tr.onkeydown = e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); tr.onclick(); } };
     tr.onclick = function(){
       const entry = lbEntries[parseInt(tr.dataset.idx, 10)];
-      $('lbDetailName').textContent = entry.label + ' — tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—');
+      $('lbDetailName').textContent = entry.name + ' - ' + entry.bracket;
+      $('lbDetailMeta').textContent = 'Tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—');
       $('lbDetailWrap').style.display = 'block';
       renderBracket($('bracketLbDetail'), entry.picks, {editable:false, official:lbOfficial});
       $('lbDetailWrap').scrollIntoView({behavior:'smooth'});
@@ -729,14 +743,14 @@ function renderPayments(rows){   // who owes what — one line per Venmo account
   const by = {};
   rows.forEach(d => {
     const k = slug(d.venmo) || '(missing)';
-    (by[k] = by[k] || {venmo:d.venmo || '(missing)', names:new Set(), n:0}).n++;
-    by[k].names.add(d.name);
+    (by[k] = by[k] || {venmo:d.venmo || '(missing)', names:new Set(), brackets:[], n:0}).n++;
+    by[k].names.add(d.name); by[k].brackets.push(bracketLabel(d));
   });
   const list = Object.values(by).sort((a,b) => b.n - a.n);
   const total = list.reduce((s,x) => s + x.n, 0);
   $('payStatus').textContent = list.length + ' Venmo account' + (list.length===1?'':'s') + ' · ' + total + ' bracket' + (total===1?'':'s') + ' · $' + (total*ENTRY_FEE) + ' expected at $' + ENTRY_FEE + ' each';
   document.querySelector('#payTable tbody').innerHTML = list.map(x =>
-    '<tr><td>' + esc(x.venmo) + '</td><td>' + esc([...x.names].join(', ')) + '</td><td>' + x.n + '</td><td>$' + (x.n*ENTRY_FEE) + '</td></tr>').join('');
+    '<tr><td>' + esc(x.venmo) + '</td><td>' + esc([...x.names].join(', ')) + '<span class="lb-sub show">' + esc(x.brackets.join(', ')) + '</span></td><td>' + x.n + '</td><td>$' + (x.n*ENTRY_FEE) + '</td></tr>').join('');
 }
 async function loadSubmissions(){
   const status = $('submissionsStatus');
@@ -752,20 +766,20 @@ async function loadSubmissions(){
   status.textContent = rows.length + ' bracket' + (rows.length===1?'':'s') + ' submitted';
   renderPayments(rows);
   tbody.innerHTML = rows.map((d,i) =>
-    '<tr><td>' + esc(d.bracketName || d.name) + '</td><td>' + esc(d.venmo || '—') + '</td><td>' + (d.ts ? fmtET(d.ts) : '—') + '</td><td>' +
+    '<tr><td>' + esc(d.name) + '</td><td>' + esc(bracketLabel(d)) + '</td><td>' + esc(d.venmo || '—') + '</td><td>' + (d.ts ? fmtET(d.ts) : '—') + '</td><td>' +
     esc(d.picks && d.picks.final ? teamOf(d.picks.final).name : '—') + '</td><td>' + (d.tiebreak != null ? esc(d.tiebreak) : '—') +
     '</td><td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm" data-view="' + i + '">View</button> ' +
     '<button class="btn btn-ghost btn-sm" data-del="' + i + '" style="color:#ff9b8a;">Delete</button></td></tr>').join('');
   tbody.querySelectorAll('button[data-view]').forEach(btn => btn.onclick = function(){
     const d = rows[parseInt(btn.dataset.view, 10)];
-    $('submissionDetailName').textContent = d.name + ' — ' + (d.venmo || 'no Venmo on file');
+    $('submissionDetailName').textContent = personAndBracket(d) + ' — ' + (d.venmo || 'no Venmo on file');
     $('submissionDetailWrap').style.display = 'block';
     renderBracket($('bracketSubmissionDetail'), d.picks || {}, {editable:false});
     $('submissionDetailWrap').scrollIntoView({behavior:'smooth'});
   });
   tbody.querySelectorAll('button[data-del]').forEach(btn => btn.onclick = async function(){
     const d = rows[parseInt(btn.dataset.del, 10)];
-    if(!confirm('Permanently delete "' + (d.bracketName || d.name) + '" and its payment record?')) return;
+    if(!confirm('Permanently delete "' + personAndBracket(d) + '" and its payment record?')) return;
     try{
       const batch = writeBatch(db);
       batch.delete(doc(db, 'brackets', d.id)); batch.delete(doc(db, 'payments', d.id));
