@@ -1,4 +1,4 @@
-# College Football Playoff Pool
+# College Football Playoff Pool 2026
 
 *Brought to you by Pig Entertainment.*
 
