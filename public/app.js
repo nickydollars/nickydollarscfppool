@@ -107,6 +107,11 @@ function isoET(ms){   // 2026-12-18T20:00:00-05:00 style, in Eastern time, for t
   const a = Math.abs(off), pad = n => String(n).padStart(2,'0');
   return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute + ':' + p.second + (off < 0 ? '-' : '+') + pad(Math.floor(a/60)) + ':' + pad(a%60);
 }
+function fmtLaunch(ms){   // "Sunday, Dec 6 at 12:00 PM ET"
+  const d = new Date(ms), et = {timeZone:'America/New_York'};
+  return d.toLocaleDateString('en-US', {...et, weekday:'long', month:'short', day:'numeric'}) + ' at ' +
+    d.toLocaleTimeString('en-US', {...et, hour:'numeric', minute:'2-digit'}) + ' ET';
+}
 function relTime(ms){
   if(ms == null) return '';
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -423,11 +428,13 @@ function renderLanding(){
   el.hidden = v !== 'landing';
   if(v !== 'landing'){ el.innerHTML = ''; return; }
   let html = '';
+  const youreIn = memberState === 'member' && (p === 'prelaunch' || p === 'announcing');
+  if(youreIn) html = '<div class="land-msg youre-in" id="youreIn">You’re in!</div>';
   if(p === 'prelaunch'){
-    html = '<div class="cd-label">Entries open in</div><div class="cd" id="cdBoxes" role="timer" aria-label="Time until entries open"></div>' +
+    html += '<div class="cd-label">Entries open in</div><div class="cd" id="cdBoxes" role="timer" aria-label="Time until entries open"></div>' +
       '<div class="small" id="cdWhen">' + esc(fmtET(opensAtMs)) + '</div>';
   } else if(p === 'announcing'){
-    html = '<div class="land-msg">The field is being announced. Check back in a few minutes.</div>';
+    html += '<div class="land-msg">The field is being announced. Check back in a few minutes.</div>';
   } else if(memberState === 'checking'){
     html = '<div class="land-msg">Checking your invite…</div>';
   }
@@ -435,7 +442,8 @@ function renderLanding(){
   if(memberState === 'error'){ note = 'Could not check your invite. Check your connection and refresh the page.'; warn = true; }
   else if(memberState === 'bad' && badInviteKind === 'member'){ note = 'This invite code was already used or is no longer valid. This pool is invite-only: ask the person who invited you for a new link.'; warn = true; }
   else if(memberState === 'bad' || ((p === 'live' || p === 'locked') && memberState === 'none')){ note = 'This pool is invite-only. Use the link you were texted.'; warn = memberState === 'bad'; }
-  else if(memberState === 'member'){ note = 'You’re on the invite list. Entries open when the field is announced.'; }
+  else if(memberState === 'member' && p === 'prelaunch'){ note = 'You’re in. The bracket opens ' + fmtLaunch(opensAtMs) + '. Invite friends below.'; }
+  else if(memberState === 'member'){ note = 'You’re in. The bracket opens as soon as the field is saved. Invite friends below.'; }
   else if(memberState !== 'checking'){ note = 'Invite-only. Entries open when the field is announced.'; }
   el.innerHTML = html + (note ? '<div class="land-note' + (warn ? ' warn' : '') + '" id="landNote">' + esc(note) + '</div>' : '');
   updateLandingCountdown();

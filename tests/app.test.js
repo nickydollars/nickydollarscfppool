@@ -287,7 +287,7 @@ describe('app against the emulators', () => {
     assert.equal(await page.evaluate(() => document.body.dataset.phase), 'prelaunch');
     await waitFor(page, () => document.querySelectorAll('#cdBoxes > div').length === 4);
     assert.deepEqual(await page.locator('#cdBoxes small').allTextContents(), ['Days', 'Hours', 'Minutes', 'Seconds']);
-    assert.match(await text(page, '#landNote'), /on the invite list|Invite-only/);
+    assert.match(await text(page, '#landNote'), /^You’re in\. The bracket opens .+ ET\. Invite friends below\.$/);
     for (const sel of ['#bracketPick', '#mybracket', '#chatList', '#trashtalk', '#lbTable', '#leaderboard', '#statusBanner:not([hidden])'])
       assert.equal(await page.locator(sel).count(), 0, sel + ' must not be rendered');
     assert.equal(await page.locator('.topnav a[data-live]:not([hidden])').count(), 0, 'live nav links hidden');
@@ -608,5 +608,46 @@ describe('app against the emulators', () => {
     assert.ok(marks.ok + marks.bad > 0, 'graded picks are marked');
     assert.match(marks.key, /✓ correct · ✗ wrong/);
     await m.context().close();
+  });
+
+  test('early join: master link before opensAt shows "You\'re in!", a personal link brings a friend in, neither can save a bracket', async () => {
+    await setConfig(env, OPEN, { launch: 3 * 86400e3 });
+    const tryWrite = p => p.evaluate(async () => {   // a direct write, bypassing the (hidden) form
+      const { getApp } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js');
+      const { getFirestore, doc, setDoc, serverTimestamp } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+      try { await setDoc(doc(getFirestore(getApp()), 'brackets', 'earlywrite0001'), { name: 'Early', slot: 1, picks: {}, tiebreak: 40, ts: serverTimestamp() }); return 'saved'; }
+      catch (e) { return e.code; }
+    });
+    const a = await openPage(undefined, { expect: 'landing' });   // fresh profile, ?k=MASTER
+    await waitFor(a, () => !!document.getElementById('youreIn'));
+    assert.equal(await text(a, '#youreIn'), 'You’re in!');
+    assert.match(await text(a, '#landNote'), /^You’re in\. The bracket opens \w+day, \w{3} \d{1,2} at \d{1,2}:\d{2} [AP]M ET\. Invite friends below\.$/);
+    assert.ok(await a.locator('#cdBoxes').isVisible(), 'countdown still shown');
+    assert.ok(await a.locator('#rulesBox').count() === 1 && await a.locator('#invite').isVisible(), 'rules + invite box');
+    assert.equal(await a.locator('#bracketPick, #mybracket, #btnSave').count(), 0, 'no bracket form before opensAt');
+    await a.click('#inviteBox summary');
+    await waitFor(a, () => /left\./.test(document.getElementById('invMsg').textContent));
+    await a.click('#btnMakeCode');
+    await waitFor(a, () => !!document.getElementById('invNewLink').value);
+    const link = await a.inputValue('#invNewLink');
+
+    const f = await (await browser.newContext()).newPage();   // second fresh profile
+    f.on('pageerror', e => pageErrors.push(String(e)));
+    await f.goto(link + '&emulator');
+    await waitFor(f, () => !!document.getElementById('youreIn'));
+    assert.ok(await f.locator('#invite').isVisible(), 'the friend can invite too');
+    const code = await text(a, '#invNewCode');
+    const joined = (await dbDocs('codes')).find(d => d.id === code);
+    assert.ok(joined.usedBy);
+    assert.equal((await dbDocs('members')).find(m => m.id === joined.usedBy).invitedBy, joined.owner);
+
+    assert.equal(await tryWrite(a), 'permission-denied', 'the rules refuse a bracket before opensAt (master joiner)');
+    assert.equal(await tryWrite(f), 'permission-denied', 'the rules refuse a bracket before opensAt (friend)');
+
+    const outsider = await openPage(undefined, { k: null, expect: 'landing' });
+    assert.equal(await outsider.locator('#youreIn').count(), 0);
+    assert.ok(await outsider.locator('#invite').isHidden(), 'no invite box without an invite');
+    assert.match(await text(outsider, '#landNote'), /Invite-only/);
+    await Promise.all([a.context().close(), f.context().close(), outsider.context().close()]);
   });
 });
