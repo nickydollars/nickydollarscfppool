@@ -42,8 +42,28 @@ cd tests && firebase emulators:exec --only firestore,auth --project demo-cfppool
 ```
 To click around locally, run the emulators with that config, serve `public/` on localhost, and open `http://localhost:PORT/?emulator` (the switch only works on localhost).
 
+## How the pool works (states)
+
+The page switches by itself, live, with no reload or redeploy:
+
+1. **Pre-launch** (before `config/launch.opensAt`, or no launch time saved): countdown, Rules & Scoring, "Invite-only" note.
+2. **Field being announced** (after launch, no `config/main` yet): "The field is being announced. Check back in a few minutes."
+3. **Live** (after launch, field saved, before the deadline): leaderboard + Trash Talk + bracket entry, for invited members only.
+4. **Locked** (after the deadline): picks revealed, live leaderboard.
+
+The leaderboard, chat and bracket form are only put on the page for members after launch (and for the admin, with an "Admin preview" label). The rules enforce the same times on the server.
+
+## Invite-only access
+
+- The admin generates an invite code in **Admin → Pool settings** and texts the link `https://<site>/?k=<code>`.
+- Opening the link signs the visitor in anonymously and creates `members/{uid}`. The rules only allow that when the code matches `secrets/invite`, which only the admin can read.
+- Only members (and the admin) can enter brackets, use Find My Brackets, read or post in Trash Talk, or see the leaderboard. The countdown, rules and points are public.
+- **Generate new code** only stops *new* people from joining. Everyone who already joined keeps access. **Remove all members** makes everyone rejoin with the current link.
+- This is a soft gate: anyone who receives the link can forward it. It is not identity verification. Membership is per browser, so a new phone or browser needs the link again.
+
 ## How the admin works
 
-- Scroll to the bottom (or tap **Admin** in the nav) and click **Admin sign-in**, then sign in with Google as `nickydollars@gmail.com`. The rules only accept that verified email; anyone else sees "not the organizer account".
-- Admin can: set the 12 teams and the lock deadline (Selection Day), enter official results and the title-game total, see Payments (Venmo handles) and All Submissions (with View / Delete), delete chat messages, and preview the leaderboard before lock.
-- Players don't log in: they're signed in anonymously on their first save or chat message. A bracket is found again by Venmo handle (document id = SHA-256 of the handle + slot), so anyone who knows a handle can edit that person's brackets until lock.
+- Scroll to the bottom (or tap **Admin**) → **Admin sign-in** with Google as `nickydollars@gmail.com`. The rules only accept that verified email.
+- **Pool settings:** entries-open time (launch), invite code + link (copy / generate new), member count (and remove all), extra "House rules" text shown under the standard rules.
+- **Set the Field** (12 teams + lock deadline) and **Reset field** (deletes `config/main` and `official/main` only), **Official Results**, **Payments to collect**, **All Submissions** (View / Delete).
+- Players find their brackets again by the handle they entered (document id = SHA-256 of the handle + slot), so anyone who knows that handle can edit those brackets until lock.
