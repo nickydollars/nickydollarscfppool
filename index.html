@@ -10,29 +10,83 @@
   :root{
     --night:#0a1220; --night-2:#101c33; --gold:#d8a31a; --gold-bright:#f0c040;
     --chalk:#f6f3ea; --navy:#15233f; --line:rgba(246,243,234,0.16);
-    --card:#ffffff; --green-ok:#2d7a4f;
+    --card:#ffffff; --green-ok:#2d7a4f; --nav-h:50px;
   }
   *{box-sizing:border-box;}
+  html{ scroll-behavior:smooth; }
   body{ margin:0; background:var(--night); color:var(--chalk); font-family:'Inter',sans-serif; padding-bottom:60px;
     background-image:repeating-linear-gradient(0deg, rgba(255,255,255,0.02) 0, rgba(255,255,255,0.02) 1px, transparent 1px, transparent 56px); }
   .no-screen{ display:none; }
-  header{ padding:32px 20px 20px; text-align:center; border-bottom:1px solid var(--line);
+  header{ padding:26px 20px 18px; text-align:center;
     background:linear-gradient(180deg, var(--night-2) 0%, var(--night) 100%); }
   .brandline{ font-family:'Anton',sans-serif; font-size:clamp(16px,3.2vw,22px); letter-spacing:.05em; text-transform:uppercase; color:var(--gold-bright); margin-bottom:8px; }
   .eyebrow{ font-family:'Oswald',sans-serif; letter-spacing:.3em; font-size:12px; color:var(--gold-bright); text-transform:uppercase; margin-bottom:8px;}
   h1{ font-family:'Anton',sans-serif; font-size:clamp(28px,5.5vw,52px); margin:0; text-transform:uppercase; line-height:.95;}
   h1 span{ color:var(--gold-bright);}
 
-  .tabbar{ display:flex; justify-content:center; gap:8px; margin:22px 0 0; flex-wrap:wrap;}
-  .tabbtn{ font-family:'Oswald',sans-serif; text-transform:uppercase; letter-spacing:.06em; font-size:14px;
-    background:rgba(255,255,255,0.06); color:var(--chalk); border:1px solid var(--line); padding:10px 18px; border-radius:8px; cursor:pointer; }
-  .tabbtn.active{ background:var(--gold-bright); color:var(--navy); border-color:var(--gold-bright); font-weight:700;}
-  .tabpanel{ display:none; } .tabpanel.active{ display:block; }
+  /* ---- sticky navbar ---- */
+  .topnav{ position:sticky; top:0; z-index:50; height:var(--nav-h); background:rgba(16,28,51,0.96); backdrop-filter:blur(6px);
+    border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+  .topnav .navin{ height:100%; max-width:1300px; margin:0 auto; padding:0 16px; display:flex; align-items:center; gap:6px;
+    overflow-x:auto; white-space:nowrap; scrollbar-width:none; }
+  .topnav .navin::-webkit-scrollbar{ display:none; }
+  .topnav a{ font-family:'Oswald',sans-serif; text-transform:uppercase; letter-spacing:.06em; font-size:14px; color:var(--chalk);
+    text-decoration:none; padding:7px 12px; border-radius:7px; border:1px solid transparent; flex:none; }
+  .topnav a:hover{ border-color:var(--line); }
+  .topnav a.active{ background:var(--gold-bright); color:var(--navy); font-weight:700; }
+  .topnav a.navadmin{ margin-left:auto; font-size:12px; opacity:.7; }
+  .topnav a.navadmin.active{ opacity:1; }
+  section[id], #lbDetailWrap{ scroll-margin-top:calc(var(--nav-h) + 12px); }
 
-  .banner{ max-width:680px; margin:22px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
+  .banner{ max-width:680px; margin:20px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
     background:rgba(240,192,64,0.12); border:1px solid rgba(240,192,64,0.45); color:var(--gold-bright); }
   .banner.closed{ background:rgba(255,155,138,0.1); border-color:rgba(255,155,138,0.45); color:#ff9b8a; }
   .banner.open{ background:rgba(126,224,168,0.1); border-color:rgba(126,224,168,0.4); color:#7ee0a8; }
+
+  /* ---- above the fold: leaderboard | trash talk ---- */
+  .toprow{ max-width:1300px; margin:20px auto 0; padding:0 20px; display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  .pane{ display:flex; flex-direction:column; height:70vh; min-height:420px; background:rgba(255,255,255,0.04);
+    border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  .pane-head{ display:flex; align-items:baseline; justify-content:space-between; gap:10px; padding:14px 16px 10px; border-bottom:1px solid var(--line); flex:none; }
+  .pane-head h2, .sec-title{ font-family:'Anton',sans-serif; text-transform:uppercase; letter-spacing:.03em; font-size:22px; margin:0; color:var(--chalk); }
+  .pane-head h2 span, .sec-title span{ color:var(--gold-bright); }
+  .pane-body{ flex:1; min-height:0; overflow-y:auto; padding:12px 16px; }
+
+  .prelock{ text-align:center; padding:10px 4px; }
+  .prelock .lockicon{ font-size:34px; }
+  .prelock .count{ font-family:'Anton',sans-serif; font-size:clamp(26px,3.6vw,40px); color:var(--gold-bright); margin:8px 0 2px; letter-spacing:.02em; }
+  .prelock p{ font-size:14.5px; color:rgba(246,243,234,0.8); margin:10px auto; max-width:420px; line-height:1.45; }
+  .scorekey{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:18px auto; max-width:440px; }
+  .scorekey div{ background:rgba(255,255,255,0.06); border:1px solid var(--line); border-radius:10px; padding:10px 4px; }
+  .scorekey b{ display:block; font-family:'Anton',sans-serif; font-size:24px; color:var(--gold-bright); }
+  .scorekey small{ font-family:'Oswald',sans-serif; text-transform:uppercase; letter-spacing:.05em; font-size:10.5px; color:rgba(246,243,234,0.7); }
+  .adminnote{ font-size:12.5px; color:var(--gold-bright); margin-bottom:8px; }
+
+  /* ---- chat ---- */
+  .chat-list{ display:flex; flex-direction:column; gap:10px; }
+  .chat-empty{ margin:auto; text-align:center; color:rgba(246,243,234,0.5); font-size:14px; }
+  .cm{ background:rgba(255,255,255,0.06); border:1px solid var(--line); border-radius:10px; padding:8px 11px; }
+  .cm-h{ display:flex; align-items:center; gap:7px; font-size:12px; margin-bottom:3px; }
+  .cm-a{ font-family:'Oswald',sans-serif; letter-spacing:.04em; color:var(--gold-bright); font-size:13.5px; }
+  .cm-r{ background:var(--gold-bright); color:var(--navy); border-radius:10px; padding:0 7px; font-weight:700; font-size:11px; }
+  .cm-t{ color:rgba(246,243,234,0.45); }
+  .cm-del{ margin-left:auto; background:none; border:1px solid rgba(255,155,138,.5); color:#ff9b8a; border-radius:6px; font-size:11px; padding:1px 7px; cursor:pointer; }
+  .cm-x{ font-size:14.5px; line-height:1.4; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .chat-compose{ flex:none; border-top:1px solid var(--line); padding:10px 12px 12px; }
+  .chat-as{ display:flex; align-items:center; gap:8px; font-size:12px; color:rgba(246,243,234,0.6); margin-bottom:8px; }
+  .chat-as input{ flex:1; min-width:0; background:transparent; border:none; border-bottom:1px dashed var(--line); color:var(--gold-bright);
+    font-family:'Oswald',sans-serif; letter-spacing:.04em; font-size:14px; padding:3px 2px; }
+  .chat-as input:focus{ outline:none; border-bottom-color:var(--gold-bright); }
+  .chat-form{ display:flex; gap:8px; }
+  .chat-form input{ flex:1; min-width:0; padding:12px 13px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,0.06);
+    color:var(--chalk); font-size:16px; font-family:'Inter',sans-serif; }
+  .chat-form input:focus{ outline:2px solid var(--gold-bright); }
+  .chat-meta{ display:flex; justify-content:space-between; gap:10px; margin-top:6px; font-size:12px; min-height:16px; }
+  .chat-meta .err{ color:#ff9b8a; } .chat-meta .cnt{ color:rgba(246,243,234,0.4); margin-left:auto; }
+
+  .secwrap{ max-width:1300px; margin:44px auto 0; padding:0 20px; }
+  .sechead{ text-align:center; margin-bottom:6px; }
+  .sechead .small{ margin-top:6px; }
 
   .entrybar{ max-width:760px; margin:22px auto 0; padding:0 20px; display:flex; gap:12px; flex-wrap:wrap; }
   .entrybar .field{ flex:1; min-width:200px; }
@@ -47,6 +101,7 @@
   .btn-primary{ background:var(--gold-bright); color:var(--navy); }
   .btn-ghost{ background:transparent; color:var(--chalk); border:1px solid var(--line); }
   .btn:disabled{ opacity:.4; cursor:not-allowed; }
+  .btn-sm{ padding:6px 11px; font-size:11px; }
   .progress{ font-size:13.5px; color:rgba(246,243,234,0.6); font-family:'Oswald',sans-serif; }
   .msg{ max-width:760px; margin:10px auto 0; padding:0 20px; font-size:14px; }
   .msg.ok{ color:#7ee0a8; } .msg.err{ color:#ff9b8a; }
@@ -85,7 +140,6 @@
   .trophy-card .blank{ margin-top:8px; font-family:'Anton',sans-serif; font-size:19px; min-height:24px; }
 
   .panelwrap{ max-width:900px; margin:30px auto 0; padding:0 20px; }
-  .lb-layout{ margin:26px auto 0; padding:0 20px; max-width:900px; }
   table.lb{ width:100%; border-collapse:collapse; background:rgba(255,255,255,0.05); border-radius:10px; overflow:hidden; }
   table.lb th, table.lb td{ padding:11px 12px; text-align:left; font-size:14.5px; }
   table.lb th{ font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:11px; letter-spacing:.05em; color:var(--gold-bright); border-bottom:1px solid var(--line); }
@@ -98,9 +152,9 @@
     background:rgba(255,255,255,0.06); color:var(--chalk); border:1px solid var(--line); }
   .chip.on{ background:var(--gold-bright); color:var(--navy); border-color:var(--gold-bright); font-weight:700; }
 
-  .pingate{ max-width:360px; margin:60px auto; text-align:center; padding:30px 24px; background:rgba(255,255,255,0.05); border:1px solid var(--line); border-radius:14px; }
-  .pingate input{ width:100%; padding:12px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,0.08); color:var(--chalk); font-size:18px; text-align:center; letter-spacing:.2em; margin:14px 0; }
+  .pingate{ max-width:380px; margin:20px auto; text-align:center; padding:22px 24px; background:rgba(255,255,255,0.05); border:1px solid var(--line); border-radius:14px; }
   .pingate p{ font-size:12.5px; color:rgba(246,243,234,.6); }
+  .adminbar{ max-width:900px; margin:0 auto; padding:0 20px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 
   h3.sec{ font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:14px; color:var(--gold-bright); margin:0 0 10px; letter-spacing:.06em; }
   .cfgrow{ display:grid; grid-template-columns:44px 1fr 56px; gap:10px; align-items:center; margin-bottom:8px; }
@@ -112,15 +166,22 @@
   table.log{ width:100%; border-collapse:collapse; margin-top:12px; }
   table.log th, table.log td{ padding:8px 9px; text-align:left; border-bottom:1px solid var(--line); font-size:13.5px; }
   table.log th{ color:var(--gold-bright); font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:10.5px; letter-spacing:.04em; }
+  .tablewrap{ overflow-x:auto; }
 
-  @media screen and (max-width: 880px){
-    header{ padding:24px 16px 18px; }
-    .tabbar{ gap:6px; }
-    .tabbtn{ padding:10px 14px; font-size:13px; flex:1; min-width:100px; }
-    .entrybar, .actionbar, .panelwrap, .lb-layout, .banner{ padding-left:16px; padding-right:16px; max-width:none; width:100%; }
+  @media screen and (max-width: 899px){
+    header{ padding:22px 16px 16px; }
+    .topnav .navin{ padding:0 10px; gap:2px; }
+    .topnav a{ font-size:13px; padding:7px 9px; letter-spacing:.04em; }
+    .topnav a.navadmin{ font-size:11.5px; }
+    .toprow{ grid-template-columns:1fr; padding:0 12px; gap:16px; }
+    #leaderboard.pane{ height:auto; min-height:0; max-height:70vh; }
+    #trashtalk.pane{ height:65vh; min-height:400px; }
+    .secwrap{ padding:0; margin-top:36px; }
+    .entrybar, .actionbar, .panelwrap, .banner{ padding-left:16px; padding-right:16px; max-width:none; width:100%; }
     .banner{ width:auto; margin-left:16px; margin-right:16px; }
     .actionbar{ flex-direction:column; align-items:stretch; }
     .actionbar .btn{ width:100%; }
+    #myList.actionbar{ flex-direction:row; flex-wrap:wrap; }
     #btnSave{ display:none; }
     .btn-bottom-save{ display:block; width:calc(100% - 32px); margin:24px 16px 0; }
     .msg-bottom{ display:block; max-width:none; width:100%; padding:0 16px; margin:10px auto 0; }
@@ -136,14 +197,15 @@
     .champion-col{ margin-top:24px; }
     .trophy-card{ padding:24px 16px; }
     .cfgrow{ grid-template-columns:36px 1fr 52px; }
+    table.lb th, table.lb td{ padding:9px 8px; font-size:14px; }
   }
 
   @media print{
     @page{ size: letter landscape; margin: 0.3in; }
     body{ background:#fff; color:#111; padding:0; }
-    header .tabbar, .entrybar, .actionbar, .msg, .banner, #tab-board, #tab-admin{ display:none !important; }
-    #tab-pick{ display:block !important; }
+    .topnav, .toprow, #lbDetailWrap, #admin, .entrybar, .actionbar, .msg, .banner, .sechead, .btn-bottom-save, .pickhint{ display:none !important; }
     header{ background:none; border-bottom:1px solid #999; padding:2px 0 6px; }
+    .secwrap{ margin:0; padding:0; }
     .eyebrow{ display:none; }
     .brandline{ font-size:13px; color:#111; margin-bottom:2px; }
     h1{ color:#111; font-size:22px; } h1 span{ color:#111; }
@@ -165,28 +227,89 @@
   <div class="brandline">Nicky Dollars' College Football Playoff Pool</div>
   <div class="eyebrow">12-Team CFP · 2026-27 · Title Game Jan 25 · Las Vegas</div>
   <h1>Pick The <span>Bracket</span></h1>
-  <div class="tabbar">
-    <button class="tabbtn active" data-tab="pick">My Bracket</button>
-    <button class="tabbtn" data-tab="board">Leaderboard</button>
-    <button class="tabbtn" data-tab="admin">Admin</button>
-  </div>
 </header>
 
-<!-- ============ PICK TAB ============ -->
-<div class="tabpanel active" id="tab-pick">
+<nav class="topnav" aria-label="Sections">
+  <div class="navin">
+    <a href="#leaderboard" data-sec="leaderboard">Leaderboard</a>
+    <a href="#trashtalk" data-sec="trashtalk">Trash Talk</a>
+    <a href="#mybracket" data-sec="mybracket">My Bracket</a>
+    <a href="#admin" data-sec="admin" class="navadmin">Admin</a>
+  </div>
+</nav>
+
+<div class="banner" id="statusBanner">Loading…</div>
+
+<div class="toprow">
+  <!-- ============ LEADERBOARD ============ -->
+  <section id="leaderboard" class="pane">
+    <div class="pane-head"><h2>Leader<span>board</span></h2><span class="small" id="boardStatus"></span></div>
+    <div class="pane-body">
+      <div id="lbPrelock" class="prelock">
+        <div class="lockicon">🔒</div>
+        <div class="count" id="lbCountdown">—</div>
+        <div class="small" id="lbDeadlineText"></div>
+        <p>Brackets are hidden until entries lock, so nobody can copy picks. The standings go live right here at the first kickoff.</p>
+        <div class="scorekey">
+          <div><b>1</b><small>First Round</small></div>
+          <div><b>2</b><small>Quarters</small></div>
+          <div><b>4</b><small>Semis</small></div>
+          <div><b>8</b><small>Title Game</small></div>
+        </div>
+        <div class="small" style="margin-bottom:16px;">Points per correct pick. Ties go to the closest title-game total.</div>
+        <a class="btn btn-primary" id="btnGoPicks" href="#mybracket" style="text-decoration:none; display:inline-block;">Make your picks</a>
+      </div>
+      <div id="lbLive" style="display:none;">
+        <div class="adminnote" id="lbAdminNote" style="display:none;">Admin preview: everyone else sees this once entries lock.</div>
+        <table class="lb" id="lbTable">
+          <thead><tr><th>#</th><th>Name</th><th>Champion Pick</th><th>Pts</th><th>Max</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="small" style="margin-top:10px;">"Max" is the most points that entry can still reach. Click a name to see their bracket. Ties are broken by closest title-game total.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ TRASH TALK ============ -->
+  <section id="trashtalk" class="pane">
+    <div class="pane-head"><h2>Trash <span>Talk</span></h2><span class="small" id="chatStatus"></span></div>
+    <div class="pane-body chat-list" id="chatList"><div class="chat-empty">Loading the trash talk…</div></div>
+    <div class="chat-compose">
+      <label class="chat-as">Posting as <input id="chatAuthor" maxlength="40" placeholder="your name"></label>
+      <form class="chat-form" id="chatForm" autocomplete="off">
+        <input id="chatText" maxlength="280" placeholder="Talk your trash…" aria-label="Message">
+        <button class="btn btn-primary" id="chatSend" type="submit">Send</button>
+      </form>
+      <div class="chat-meta"><span class="err" id="chatErr"></span><span class="cnt" id="chatCount"></span></div>
+    </div>
+  </section>
+</div>
+
+<div id="lbDetailWrap" class="secwrap" style="display:none;">
+  <div class="adminbar" style="padding:0 16px;">
+    <strong id="lbDetailName"></strong>
+    <button class="btn btn-ghost" id="btnCloseLbDetail">Close</button>
+  </div>
+  <div class="scrollwrap"><div class="bracket" id="bracketLbDetail"></div></div>
+</div>
+
+<!-- ============ MY BRACKET ============ -->
+<section id="mybracket" class="secwrap">
   <div class="no-screen print-only" style="display:none; text-align:center; margin-bottom:6px;">
     <span id="printWho" style="font-family:'Oswald',sans-serif; font-size:12px;"></span>
   </div>
-
-  <div class="banner" id="statusBanner">Loading…</div>
+  <div class="sechead">
+    <h2 class="sec-title">Make your <span>picks</span></h2>
+    <div class="small">Up to 5 brackets per Venmo handle. Edit any of them until entries lock.</div>
+  </div>
 
   <div class="entrybar">
-    <div class="field"><label>Your name</label><input id="inpName" placeholder="First and Last"></div>
-    <div class="field"><label>Your Venmo handle</label><input id="inpVenmo" placeholder="@yourhandle"></div>
-    <div class="field" style="flex-basis:100%;"><label>Bracket name (optional — handy if you enter more than one)</label>
-      <input id="inpBn" placeholder="e.g. Chalk Bracket, Upset Special"></div>
-    <div class="field" style="flex-basis:100%;"><label>Tiebreaker — total combined points in the title game</label>
-      <input id="inpTb" type="number" min="0" max="200" inputmode="numeric" placeholder="e.g. 54"></div>
+    <div class="field"><label for="inpName">Your name</label><input id="inpName" placeholder="First and Last" maxlength="40"></div>
+    <div class="field"><label for="inpVenmo">Your Venmo handle</label><input id="inpVenmo" placeholder="@yourhandle" maxlength="60"></div>
+    <div class="field" style="flex-basis:100%;"><label for="inpBn">Bracket name (optional — handy if you enter more than one)</label>
+      <input id="inpBn" placeholder="e.g. Chalk Bracket, Upset Special" maxlength="40"></div>
+    <div class="field" style="flex-basis:100%;"><label for="inpTb">Tiebreaker — total combined points in the title game</label>
+      <input id="inpTb" type="number" min="0" max="400" step="1" inputmode="numeric" placeholder="e.g. 54"></div>
   </div>
   <div class="actionbar">
     <button class="btn btn-primary" id="btnSave">Save My Bracket</button>
@@ -198,47 +321,28 @@
   </div>
   <div class="actionbar" id="myList" style="margin-top:8px;"></div>
   <div class="msg" id="saveMsg"></div>
-  <div class="small" style="text-align:center; margin-top:8px; padding:0 16px;">Pick every game from the first round through the national championship. Seeds 1–4 have a first-round bye. The bracket is fixed — no re-seeding.</div>
+  <div class="small pickhint" style="text-align:center; margin-top:8px; padding:0 16px;">Pick every game from the first round through the national championship. Seeds 1–4 have a first-round bye. The bracket is fixed — no re-seeding.</div>
 
   <div class="scrollwrap"><div class="bracket" id="bracketPick"></div></div>
 
   <button class="btn btn-primary btn-bottom-save" id="btnSaveBottom">Save My Bracket</button>
   <div class="msg msg-bottom" id="saveMsgBottom"></div>
-</div>
+</section>
 
-<!-- ============ LEADERBOARD TAB ============ -->
-<div class="tabpanel" id="tab-board">
-  <div class="lb-layout">
-    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-      <button class="btn btn-primary" id="btnRefreshBoard">Refresh Leaderboard</button>
-      <div class="small" id="boardStatus"></div>
-    </div>
-    <table class="lb" id="lbTable" style="margin-top:14px;">
-      <thead><tr><th>#</th><th>Name</th><th>Champion Pick</th><th>Pts</th><th>Max</th></tr></thead>
-      <tbody></tbody>
-    </table>
-    <div class="small" style="margin-top:10px;">"Max" is the most points that entry can still reach. Click a name to see their bracket (revealed once entries close). Ties are broken by closest title-game total.</div>
-    <div id="lbDetailWrap" style="display:none; margin-top:20px;">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-        <strong id="lbDetailName"></strong>
-        <button class="btn btn-ghost" id="btnCloseLbDetail">Close</button>
-      </div>
-      <div class="scrollwrap" style="padding:0;"><div class="bracket" id="bracketLbDetail"></div></div>
-    </div>
-  </div>
-</div>
-
-<!-- ============ ADMIN TAB ============ -->
-<div class="tabpanel" id="tab-admin">
-  <div id="pinGate" class="pingate">
-    <h3 style="margin-top:0;">Organizer</h3>
-    <p>Enter the organizer PIN.</p>
-    <input type="password" id="pinInput" placeholder="PIN" maxlength="8">
-    <button class="btn btn-primary" id="btnUnlock" style="width:100%;">Unlock</button>
-    <p id="pinErr" style="color:#ff9b8a;"></p>
+<!-- ============ ADMIN ============ -->
+<section id="admin" class="secwrap">
+  <div id="adminGate" class="pingate">
+    <div class="small" id="adminGateText">Organizer only.</div>
+    <button class="btn btn-ghost btn-sm" id="btnAdminSignIn" style="margin-top:10px;">Admin sign-in</button>
+    <button class="btn btn-ghost btn-sm" id="btnAdminSignOutGate" style="margin-top:10px; display:none;">Sign out</button>
+    <p id="adminErr" style="color:#ff9b8a;"></p>
   </div>
 
   <div id="adminContent" style="display:none;">
+    <div class="adminbar">
+      <h2 class="sec-title">Admin</h2>
+      <div><span class="small" id="adminWho"></span> <button class="btn btn-ghost btn-sm" id="btnAdminSignOut">Sign out</button></div>
+    </div>
     <div class="panelwrap">
       <h3 class="sec">1 · Set the Field (selection day)</h3>
       <div class="small" style="margin-bottom:12px;">Enter the 12 teams by seed. Saving opens the bracket to everyone — no code change or redeploy needed.</div>
@@ -260,7 +364,7 @@
         <button class="btn btn-primary" id="btnSaveResults">Save Official Results</button>
         <button class="btn btn-ghost" id="btnLoadResults">Reload</button>
         <span class="small">Title game total points:</span>
-        <input id="admTb" type="number" min="0" max="200" style="width:90px; padding:10px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,.06); color:var(--chalk); font-size:15px;">
+        <input id="admTb" type="number" min="0" max="400" style="width:90px; padding:10px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,.06); color:var(--chalk); font-size:15px;">
       </div>
       <div class="msg" id="resultsMsg" style="padding:0;"></div>
       <div class="small" id="lastUpdated"></div>
@@ -270,10 +374,10 @@
     <div class="panelwrap">
       <h3 class="sec">3 · Payments to collect</h3>
       <div class="small" id="payStatus">Loads with submissions below.</div>
-      <table class="log" id="payTable">
+      <div class="tablewrap"><table class="log" id="payTable">
         <thead><tr><th>Venmo</th><th>Name</th><th>Brackets</th><th>Owed</th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
     </div>
 
     <div class="panelwrap">
@@ -282,10 +386,10 @@
         <button class="btn btn-ghost" id="btnLoadSubmissions">Refresh Submissions</button>
       </div>
       <div class="small" id="submissionsStatus" style="margin-top:6px;"></div>
-      <table class="log" id="submissionsTable">
+      <div class="tablewrap"><table class="log" id="submissionsTable">
         <thead><tr><th>Bracket</th><th>Venmo</th><th>Submitted</th><th>Champion</th><th>Tiebreak</th><th></th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
       <div id="submissionDetailWrap" style="display:none; margin-top:18px;">
         <div style="display:flex; align-items:center; justify-content:space-between;">
           <strong id="submissionDetailName"></strong>
@@ -295,19 +399,55 @@
       </div>
     </div>
   </div>
-</div>
+</section>
 
 <script>
+  // If the Firebase SDK can't load (offline, blocked CDN), say so instead of sitting on "Loading…" forever.
+  setTimeout(function(){
+    if(!window.__cfpBooted){
+      var b = document.getElementById('statusBanner');
+      b.className = 'banner closed'; b.textContent = 'Could not load the pool. Check your connection and refresh the page.';
+    }
+  }, 12000);
+</script>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import { getAuth, connectAuthEmulator, onAuthStateChanged, signInAnonymously, signInWithPopup, signInWithCredential,
+         signOut, GoogleAuthProvider } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import { getFirestore, connectFirestoreEmulator, doc, collection, query, orderBy, limit, getDoc, getDocs, setDoc, addDoc,
+         deleteDoc, writeBatch, onSnapshot, serverTimestamp, Timestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+
 /* =====================================================================
    CONFIG — everything you might want to tweak lives here
    ===================================================================== */
-const ADMIN_PIN = '5153';
-const VIP_CODE  = '5153';                      // ?vip=5153 bypasses the entry lock
+const ADMIN_EMAIL = 'nickydollars@gmail.com';   // also enforced in firestore.rules — change both together
 const DEFAULT_DEADLINE = '2026-12-18T20:00:00-05:00'; // first kickoff (Fri Dec 18, 8pm ET)
 const PTS = { R1:1, QF:2, SF:4, F:8 };         // points per correct game, by round
-const KEY_PREFIX = 'cfp:';                     // keeps this pool separate from the World Cup rows in Airtable
-const MAX_BRACKETS = 5;                        // brackets one Venmo account may enter
+const MAX_BRACKETS = 5;                        // brackets one Venmo account may enter (rules allow slot 1-5)
 const ENTRY_FEE = 10;                          // $ per bracket — only shown in the Admin payments table
+const CHAT_LIMIT = 50, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;
+
+/* Firebase web config — public by design; security comes from firestore.rules. */
+const firebaseConfig = {
+  apiKey: "AIzaSyAEyer8CzghckEjSqzzjRPhgGwXdCVTgLk",
+  authDomain: "our-lacing-484721-n8.firebaseapp.com",
+  projectId: "our-lacing-484721-n8",
+  storageBucket: "our-lacing-484721-n8.firebasestorage.app",
+  messagingSenderId: "841366999237",
+  appId: "1:841366999237:web:bc85c83a2c54908f2a20ac"
+};
+/* Local testing only: http://localhost:PORT/?emulator talks to the Firebase emulators under a demo project,
+   never to production. Ignored on any other hostname. */
+const USE_EMULATOR = ['localhost','127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('emulator');
+const app = initializeApp(USE_EMULATOR ? {...firebaseConfig, projectId:'demo-cfppool'} : firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+if(USE_EMULATOR){
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', {disableWarnings:true});
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+window.__cfpBooted = true;
 
 const ROUND_META = {
   R1:{ label:'First Round',     sub:'Dec 18–19 · on campus' },
@@ -353,26 +493,63 @@ const ROUNDS = [
 ];
 
 /* =====================================================================
-   FIELD (12 teams) — loaded from the database, set in the Admin tab
+   FIELD (12 teams) — loaded from config/main, set in the Admin section
    ===================================================================== */
 function defaultTeams(){
   return Array.from({length:12}, (_,i) => ({seed:i+1, name:'Seed '+(i+1), color:'#9aa3b2'}));
 }
 let TEAMS = defaultTeams();
 let fieldSet = false;
-let deadlineStr = DEFAULT_DEADLINE;
+let configState = 'loading';          // 'loading' | 'ok' | 'error'
 let deadlineMs = Date.parse(DEFAULT_DEADLINE);
-const isVip = new URLSearchParams(location.search).get('vip') === VIP_CODE;
 function teamOf(seed){ return TEAMS.find(t => t.seed === seed) || {seed:seed, name:'Seed '+seed, color:'#9aa3b2'}; }
-function entriesOpen(){ return fieldSet && (isVip || Date.now() < deadlineMs); }
+function entriesOpen(){ return fieldSet && Date.now() < deadlineMs; }
 function entriesLocked(){ return fieldSet && Date.now() >= deadlineMs; }
 
 /* =====================================================================
    Helpers
    ===================================================================== */
+const $ = id => document.getElementById(id);
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function slug(s){ return (s||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,''); }
-function fmtET(ts){ return new Date(ts).toLocaleString('en-US', {timeZone:'America/New_York', dateStyle:'short', timeStyle:'short'}) + ' ET'; }
+function tsMs(v){ if(v == null) return null; if(typeof v.toMillis === 'function') return v.toMillis(); if(v instanceof Date) return v.getTime(); return Number(v); }
+function fmtET(ts){ return new Date(tsMs(ts)).toLocaleString('en-US', {timeZone:'America/New_York', dateStyle:'short', timeStyle:'short'}) + ' ET'; }
+function isoET(ms){   // 2026-12-18T20:00:00-05:00 style, in Eastern time, for the Admin deadline box
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', hourCycle:'h23', year:'numeric', month:'2-digit',
+    day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'}).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  const off = Math.round((Date.UTC(+p.year, +p.month-1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms/1000)*1000) / 60000);
+  const a = Math.abs(off), pad = n => String(n).padStart(2,'0');
+  return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute + ':' + p.second + (off < 0 ? '-' : '+') + pad(Math.floor(a/60)) + ':' + pad(a%60);
+}
+function relTime(ms){
+  if(ms == null) return '';
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if(s < 45) return 'just now';
+  if(s < 3600) return Math.round(s/60) + 'm ago';
+  if(s < 86400) return Math.round(s/3600) + 'h ago';
+  if(s < 7*86400) return Math.round(s/86400) + 'd ago';
+  return new Date(ms).toLocaleDateString('en-US', {month:'short', day:'numeric'});
+}
+function errText(e){
+  if(!e) return 'unknown error';
+  if(e.code === 'permission-denied') return 'the database refused it (entries may be closed, or the field is not set yet)';
+  if(e.code === 'unavailable') return 'could not reach the database — check your connection';
+  return e.message || String(e);
+}
+function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function lsSet(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+
+/* =====================================================================
+   Auth — anonymous for players (lazily, on first write), Google for the admin
+   ===================================================================== */
+let isAdmin = false;
+let resolveAuthReady; const authReady = new Promise(r => resolveAuthReady = r);
+function userIsAdmin(u){ return !!(u && !u.isAnonymous && u.emailVerified && u.email === ADMIN_EMAIL); }
+async function ensureSignedIn(){
+  await authReady;
+  if(auth.currentUser) return auth.currentUser;
+  return (await signInAnonymously(auth)).user;
+}
 
 function getTeams(match, picks){
   return match.slots.map(s => s.seed ? s.seed : (picks[s.from] || null));
@@ -437,122 +614,111 @@ function renderBracket(container, picks, opts){
 }
 
 /* =====================================================================
-   Storage (Netlify functions -> Airtable). Same three functions as the World Cup pool.
+   Storage — Firestore. Document ids for brackets/payments are a hash of
+   (venmo slug + slot), so handles never appear in public ids.
    ===================================================================== */
-async function storeGet(key){
-  try{
-    const res = await fetch('/.netlify/functions/kv-get?key=' + encodeURIComponent(key));
-    if(!res.ok) return null;
-    const data = await res.json();
-    return (data.value !== null && data.value !== undefined) ? {value:data.value} : null;
-  }catch(e){ return null; }
+async function bracketId(venmoS, slot){
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(venmoS + ':' + slot));
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2,'0')).join('').slice(0, 32);
 }
-async function storeSet(key, value){
-  try{
-    const res = await fetch('/.netlify/functions/kv-set', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({key:key, value:value})});
-    const text = await res.text();
-    let data = null; try{ data = JSON.parse(text); }catch(e){}
-    if(!res.ok) return {ok:false, error:'HTTP ' + res.status + ': ' + (data && data.error ? data.error : text.slice(0,300))};
-    if(data && data.ok) return {ok:true};
-    return {ok:false, error:'Unexpected response: ' + text.slice(0,300)};
-  }catch(e){ return {ok:false, error:'Network/JS error: ' + e.message}; }
-}
-async function storeBulk(prefix){   // every row under a prefix in ONE call (keeps Airtable usage low)
-  try{
-    const res = await fetch('/.netlify/functions/kv-bulk?prefix=' + encodeURIComponent(prefix));
-    if(!res.ok) return null;
-    const data = await res.json();
-    return {records: data.records || []};
-  }catch(e){ return null; }
-}
-async function storeList(prefix){
-  try{
-    const res = await fetch('/.netlify/functions/kv-list?prefix=' + encodeURIComponent(prefix));
-    if(!res.ok) return null;
-    const data = await res.json();
-    return {keys:data.keys || []};
-  }catch(e){ return null; }
-}
+function normVenmo(raw){ return '@' + String(raw || '').trim().replace(/^@+/, '').trim().toLowerCase(); }
 
 /* =====================================================================
    Config load + banner
    ===================================================================== */
 async function loadConfig(){
-  const res = await storeGet(KEY_PREFIX + 'config');
-  if(res && res.value){
-    try{
-      const cfg = JSON.parse(res.value);
-      if(cfg.teams && cfg.teams.length === 12){ TEAMS = cfg.teams; fieldSet = true; }
-      if(cfg.deadline && !isNaN(Date.parse(cfg.deadline))){ deadlineStr = cfg.deadline; deadlineMs = Date.parse(cfg.deadline); }
-    }catch(e){}
-  }
-  updateBanner();
-  renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
-  updateProgress();
+  try{
+    const snap = await getDoc(doc(db, 'config', 'main'));
+    if(snap.exists()){
+      const cfg = snap.data();
+      if(Array.isArray(cfg.teams) && cfg.teams.length === 12){ TEAMS = cfg.teams; fieldSet = true; }
+      if(cfg.deadline && tsMs(cfg.deadline)) deadlineMs = tsMs(cfg.deadline);
+    }
+    configState = 'ok';
+  }catch(e){ configState = 'error'; console.error('config load failed', e); }
+  onStateChange();
 }
 function updateBanner(){
-  const b = document.getElementById('statusBanner');
-  const lockable = document.getElementById('btnSave');
-  if(!fieldSet){
+  const b = $('statusBanner');
+  if(configState === 'loading'){ b.className = 'banner'; b.textContent = 'Loading…'; }
+  else if(configState === 'error'){ b.className = 'banner closed'; b.textContent = 'Could not reach the database. Check your connection and refresh the page.'; }
+  else if(!fieldSet){
     b.className = 'banner'; b.textContent = '🏈 The bracket opens when the field is announced on Selection Day — Sunday, Dec 6. Check back then!';
-  } else if(entriesLocked() && !isVip){
-    b.className = 'banner closed'; b.textContent = '🔒 Entries are closed — the playoff is underway. Head to the Leaderboard.';
+  } else if(entriesLocked()){
+    b.className = 'banner closed'; b.textContent = '🔒 Entries are closed — the playoff is underway. Check the Leaderboard.';
   } else {
     b.className = 'banner open';
     b.textContent = '✅ Entries are open until ' + fmtET(deadlineMs) + '.';
   }
 }
+/* Re-evaluate everything that depends on config, auth or the clock crossing the deadline. */
+let lockTimer = null;
+function onStateChange(){
+  updateBanner();
+  renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+  updateProgress();
+  renderLbPanel();
+  renderChat();
+  clearTimeout(lockTimer);
+  const wait = deadlineMs - Date.now();
+  if(fieldSet && wait > 0 && wait < 2147483000) lockTimer = setTimeout(onStateChange, wait + 1500);
+}
 
 /* =====================================================================
-   PICK TAB
+   MY BRACKET
    ===================================================================== */
 const myPicks = {};
-const bracketPickEl = document.getElementById('bracketPick');
+const bracketPickEl = $('bracketPick');
 bracketPickEl._onChange = updateProgress;
 renderBracket(bracketPickEl, myPicks, {editable:false});
 
 function updateProgress(){
   const done = MATCHES.filter(m => myPicks[m.id]).length;
-  document.getElementById('progressText').textContent = done + ' / ' + TOTAL_MATCHES + ' games picked';
+  $('progressText').textContent = done + ' / ' + TOTAL_MATCHES + ' games picked';
 }
 function setSaveMsg(cls, text){
-  const top = document.getElementById('saveMsg'), bottom = document.getElementById('saveMsgBottom');
+  const top = $('saveMsg'), bottom = $('saveMsgBottom');
   top.className = cls; top.textContent = text;
   if(bottom){ bottom.className = cls + ' msg-bottom'; bottom.textContent = text; }
 }
-/* One Venmo account can own several brackets: key = cfp:bracket:<venmo>_<number>.
-   (slug() never produces "_", so "<venmo>_" is an unambiguous prefix.) */
-let currentSlot = null;   // null = a new, unsaved bracket
-function venmoSlug(){ return slug(document.getElementById('inpVenmo').value); }
-function venmoPrefix(){ return KEY_PREFIX + 'bracket:' + venmoSlug() + '_'; }
-function bracketKey(slot){ return venmoPrefix() + slot; }
+/* One Venmo account can own up to MAX_BRACKETS brackets, in slots 1..MAX_BRACKETS. */
+let currentSlot = null;      // null = a new, unsaved bracket
+let currentVenmoSlug = null; // the Venmo the open bracket belongs to
+function venmoSlug(){ return slug($('inpVenmo').value); }
 
+async function fetchMyBrackets(vs){   // MAX_BRACKETS single-document reads, by id
+  const slots = Array.from({length:MAX_BRACKETS}, (_,i) => i+1);
+  const ids = await Promise.all(slots.map(s => bracketId(vs, s)));
+  const snaps = await Promise.all(ids.map(id => getDoc(doc(db, 'brackets', id))));
+  return snaps.filter(s => s.exists()).map(s => ({id:s.id, ...s.data(), venmoSlug:vs})).sort((a,b) => a.slot - b.slot);
+}
+let myRecs = [];
+function renderMyList(){
+  const el = $('myList');
+  el.innerHTML = myRecs.map(d => '<button class="chip' + (d.slot === currentSlot ? ' on' : '') + '" data-slot="' + d.slot + '">#' + d.slot + ' ' + esc(d.bracketName || d.name) + '</button>').join('');
+  el.querySelectorAll('.chip').forEach(chip => chip.onclick = function(){ loadBracketData(myRecs.find(d => String(d.slot) === chip.dataset.slot)); });
+}
 async function showMyBrackets(){
-  const list = await storeList(venmoPrefix());
-  if(list === null) return null;
-  const recs = [];
-  for(const key of list.keys){ const r = await storeGet(key); if(r && r.value) recs.push(JSON.parse(r.value)); }
-  recs.sort((a,b) => (a.slot||0) - (b.slot||0));
-  const el = document.getElementById('myList');
-  el.innerHTML = recs.map(d => '<button class="chip' + (d.slot === currentSlot ? ' on' : '') + '" data-slot="' + d.slot + '">#' + d.slot + ' ' + esc(d.bracketName || d.name) + '</button>').join('');
-  el.querySelectorAll('.chip').forEach(chip => chip.onclick = function(){ loadBracketData(recs.find(d => String(d.slot) === chip.dataset.slot)); });
-  return recs;
+  try{ myRecs = await fetchMyBrackets(venmoSlug()); }catch(e){ console.error(e); return null; }
+  renderMyList();
+  return myRecs;
 }
 function loadBracketData(d){
   Object.keys(myPicks).forEach(k => delete myPicks[k]);
   Object.assign(myPicks, d.picks || {});
   cleanPicks(myPicks);
-  currentSlot = d.slot;
-  document.getElementById('inpName').value = d.name || '';
-  document.getElementById('inpBn').value = d.bracketName || '';
-  document.getElementById('inpTb').value = d.tiebreak != null ? d.tiebreak : '';
+  currentSlot = d.slot; currentVenmoSlug = d.venmoSlug;
+  $('inpName').value = d.name || '';
+  $('inpBn').value = d.bracketName || '';
+  $('inpTb').value = d.tiebreak != null ? d.tiebreak : '';
   renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
   updateProgress();
-  document.querySelectorAll('#myList .chip').forEach(c => c.classList.toggle('on', c.dataset.slot === String(d.slot)));
+  renderMyList();
+  syncChatAuthorDefault();
   setSaveMsg('msg ok', 'Loaded bracket #' + d.slot + (d.ts ? (' (saved ' + fmtET(d.ts) + ')') : '') + '.');
 }
 
-document.getElementById('btnReset').onclick = function(){
+$('btnReset').onclick = function(){
   if(!confirm('Clear all your picks?')) return;
   Object.keys(myPicks).forEach(k => delete myPicks[k]);
   renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
@@ -560,33 +726,63 @@ document.getElementById('btnReset').onclick = function(){
   setSaveMsg('msg','');
 };
 
-document.getElementById('btnSave').onclick = async function(){
+let saving = false;
+async function saveBracket(){
+  if(saving) return;
   if(!entriesOpen()){ setSaveMsg('msg err', fieldSet ? 'Entries are closed.' : 'The bracket is not open yet.'); return; }
-  const name = document.getElementById('inpName').value.trim();
-  const venmo = document.getElementById('inpVenmo').value.trim();
-  const tbRaw = document.getElementById('inpTb').value.trim();
-  if(!name || !venmo){ setSaveMsg('msg err', 'Enter your name and Venmo handle before saving.'); return; }
-  if(tbRaw === '' || isNaN(Number(tbRaw)) || Number(tbRaw) < 0){ setSaveMsg('msg err', 'Enter a tiebreaker: your guess for the total combined points in the title game.'); return; }
+  const name = $('inpName').value.trim().slice(0, 40);
+  const venmoRaw = $('inpVenmo').value.trim();
+  const vs = venmoSlug();
+  const tbRaw = $('inpTb').value.trim();
+  if(!name || !venmoRaw){ setSaveMsg('msg err', 'Enter your name and Venmo handle before saving.'); return; }
+  if(!vs){ setSaveMsg('msg err', 'That Venmo handle needs at least one letter or number.'); return; }
+  const tb = Number(tbRaw);
+  if(tbRaw === '' || !Number.isInteger(tb) || tb < 0 || tb > 400){ setSaveMsg('msg err', 'Enter a tiebreaker: your guess for the total combined points in the title game (a whole number).'); return; }
   const done = MATCHES.filter(m => myPicks[m.id]).length;
   if(done < TOTAL_MATCHES){ setSaveMsg('msg err', 'Pick all ' + TOTAL_MATCHES + ' games first — you have ' + done + ' so far.'); return; }
-  setSaveMsg('msg', 'Saving...');
-  const now = Date.now();
-  if(currentSlot == null){   // brand-new bracket: take the next free number for this Venmo
-    const list = await storeList(venmoPrefix());
-    if(list === null){ setSaveMsg('msg err', 'Could not check your existing brackets — please try again.'); return; }
-    const nums = list.keys.map(k => parseInt(k.split('_').pop(), 10)).filter(n => !isNaN(n));
-    if(nums.length >= MAX_BRACKETS){ setSaveMsg('msg err', 'That Venmo already has ' + MAX_BRACKETS + ' brackets — the maximum. Use "Find My Brackets" to edit one.'); return; }
-    currentSlot = nums.length ? Math.max.apply(null, nums) + 1 : 1;
-  }
-  const bn = document.getElementById('inpBn').value.trim() || (currentSlot === 1 ? name : name + ' #' + currentSlot);
-  const res = await storeSet(bracketKey(currentSlot), JSON.stringify({name:name, venmo:venmo, bracketName:bn, slot:currentSlot, picks:myPicks, tiebreak:Number(tbRaw), ts:now}));
-  if(!res.ok){ setSaveMsg('msg err', 'Save failed: ' + res.error); return; }
-  setSaveMsg('msg ok', 'Saved bracket #' + currentSlot + ' "' + bn + '" at ' + fmtET(now) + '. Tap "+ New Bracket" to enter another, or edit this one until entries close.');
-  showMyBrackets();
-};
-document.getElementById('btnSaveBottom').onclick = document.getElementById('btnSave').onclick;
 
-document.getElementById('btnLoad').onclick = async function(){
+  saving = true;
+  setSaveMsg('msg', 'Saving...');
+  try{
+    try{ await ensureSignedIn(); }
+    catch(e){ setSaveMsg('msg err', 'Could not connect to save your bracket: ' + errText(e)); return; }
+
+    // Editing only counts if the open bracket still belongs to the Venmo in the box; otherwise this is a new one.
+    let slot = (currentSlot != null && currentVenmoSlug === vs) ? currentSlot : null;
+    const isNew = slot == null;
+    if(isNew){   // brand-new bracket: take the lowest free slot for this Venmo
+      let existing;
+      try{ existing = await fetchMyBrackets(vs); }
+      catch(e){ setSaveMsg('msg err', 'Could not check your existing brackets — please try again.'); return; }
+      const used = new Set(existing.map(r => r.slot));
+      if(used.size >= MAX_BRACKETS){ setSaveMsg('msg err', 'That Venmo already has ' + MAX_BRACKETS + ' brackets — the maximum. Use "Find My Brackets" to edit one.'); return; }
+      slot = 1; while(used.has(slot)) slot++;
+    }
+    const id = await bracketId(vs, slot);
+    const bn = ($('inpBn').value.trim() || (slot === 1 ? name : name + ' #' + slot)).slice(0, 40);
+    const bracket = {name:name, bracketName:bn, slot:slot, picks:{...myPicks}, tiebreak:tb, ts:serverTimestamp()};
+    const payment = {venmo:normVenmo(venmoRaw).slice(0, 60), name:name, slot:slot, bracketId:id, ts:serverTimestamp()};
+    try{
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'brackets', id), bracket);
+      batch.set(doc(db, 'payments', id), payment);
+      await batch.commit();
+    }catch(e){
+      // The rules forbid changing a payment's stored Venmo. If an edit is refused, retry with the bracket alone.
+      if(isNew || e.code !== 'permission-denied'){ setSaveMsg('msg err', 'Save failed: ' + errText(e)); return; }
+      try{ await setDoc(doc(db, 'brackets', id), bracket); }
+      catch(e2){ setSaveMsg('msg err', 'Save failed: ' + errText(e2)); return; }
+    }
+    currentSlot = slot; currentVenmoSlug = vs;
+    setSaveMsg('msg ok', 'Saved bracket #' + slot + ' "' + bn + '" at ' + fmtET(Date.now()) + '. Tap "+ New Bracket" to enter another, or edit this one until entries close.');
+    syncChatAuthorDefault();
+    showMyBrackets();
+  } finally { saving = false; }
+}
+$('btnSave').onclick = saveBracket;
+$('btnSaveBottom').onclick = saveBracket;
+
+$('btnLoad').onclick = async function(){
   if(!venmoSlug()){ setSaveMsg('msg err', 'Enter your Venmo handle first, then tap Find My Brackets.'); return; }
   setSaveMsg('msg', 'Looking...');
   const recs = await showMyBrackets();
@@ -595,31 +791,22 @@ document.getElementById('btnLoad').onclick = async function(){
   else if(recs.length === 1) loadBracketData(recs[0]);
   else setSaveMsg('msg ok', 'Found ' + recs.length + ' brackets — tap one above to open it.');
 };
-document.getElementById('btnNew').onclick = function(){
+$('btnNew').onclick = function(){
   currentSlot = null;
   Object.keys(myPicks).forEach(k => delete myPicks[k]);
-  document.getElementById('inpBn').value = ''; document.getElementById('inpTb').value = '';
+  $('inpBn').value = ''; $('inpTb').value = '';
   document.querySelectorAll('#myList .chip').forEach(c => c.classList.remove('on'));
   renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
   updateProgress();
   setSaveMsg('msg', 'Starting a new bracket. Make your picks, then Save.');
 };
 
-document.getElementById('btnPrint').onclick = function(){
-  const name = document.getElementById('inpName').value.trim(), venmo = document.getElementById('inpVenmo').value.trim();
-  document.getElementById('printWho').textContent = (name ? ('Bracket: ' + name + (venmo ? ' · ' + venmo : '')) : 'Name: ______________________   Venmo: ______________________') + '  ·  Printed ' + new Date().toLocaleString();
+$('btnPrint').onclick = function(){
+  const name = $('inpName').value.trim(), venmo = $('inpVenmo').value.trim();
+  $('printWho').textContent = (name ? ('Bracket: ' + name + (venmo ? ' · ' + venmo : '')) : 'Name: ______________________   Venmo: ______________________') + '  ·  Printed ' + new Date().toLocaleString();
   document.querySelector('.print-only').style.display = 'block';
   window.print();
 };
-
-document.querySelectorAll('.tabbtn').forEach(btn => {
-  btn.onclick = function(){
-    document.querySelectorAll('.tabbtn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tabpanel').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
-  };
-});
 
 /* =====================================================================
    SCORING
@@ -655,71 +842,255 @@ function rankEntries(entries, officialTotal){
 }
 
 /* =====================================================================
-   LEADERBOARD
+   LEADERBOARD — real-time listener, only after lock (or for the admin),
+   only while the panel is on screen and the page is visible.
    ===================================================================== */
-let lbEntries = [], lbOfficial = {};
-async function refreshLeaderboard(){
-  const status = document.getElementById('boardStatus');
-  const tbody = document.querySelector('#lbTable tbody');
-  status.textContent = 'Loading entries...';
-  const bulk = await storeBulk(KEY_PREFIX);   // one database call for brackets + official results
-  if(!bulk){ status.textContent = 'Could not reach the database — will retry.'; return; }
-  const offRec = bulk.records.find(r => r.key === KEY_PREFIX + 'official');
-  let offData = offRec ? JSON.parse(offRec.value) : {};
-  lbOfficial = offData.picks || {};
-  const bracketRecs = bulk.records.filter(r => r.key.startsWith(KEY_PREFIX + 'bracket:') && r.value);
-  if(!bracketRecs.length){ tbody.innerHTML = ''; lbEntries = []; status.textContent = 'No brackets saved yet.'; return; }
-  const entries = [];
-  for(const r of bracketRecs){
-    const d = JSON.parse(r.value);
-    const s = scoreEntry(d.picks || {}, lbOfficial);
-    entries.push({name:d.bracketName || d.name, venmo:d.venmo, picks:d.picks || {}, tiebreak:d.tiebreak, ts:d.ts, points:s.points, max:s.max});
+let lbEntries = [], lbOfficial = {}, lbOfficialTotal = null, lbBracketDocs = null;
+let lbUnsubs = [], lbInView = false;
+function canListBrackets(){ return isAdmin || entriesLocked(); }
+
+function renderLbPanel(){
+  const live = canListBrackets();
+  $('lbPrelock').style.display = live ? 'none' : '';
+  $('lbLive').style.display = live ? '' : 'none';
+  $('lbAdminNote').style.display = (live && !entriesLocked()) ? '' : 'none';
+  if(!live){
+    $('boardStatus').textContent = '';
+    $('lbDeadlineText').textContent = fieldSet ? ('Entries lock ' + fmtET(deadlineMs)) : 'The field is set on Selection Day — Sunday, Dec 6.';
+    updateCountdown();
   }
-  rankEntries(entries, offData.finalTotal != null ? offData.finalTotal : null);
+  syncLeaderboardListener();
+}
+function updateCountdown(){
+  const el = $('lbCountdown');
+  if(!fieldSet){ el.textContent = 'Coming soon'; return; }
+  let s = Math.max(0, Math.floor((deadlineMs - Date.now()) / 1000));
+  const d = Math.floor(s/86400); s %= 86400; const h = Math.floor(s/3600); s %= 3600; const m = Math.floor(s/60); s %= 60;
+  el.textContent = (d ? d + 'd ' : '') + h + 'h ' + String(m).padStart(2,'0') + 'm ' + String(s).padStart(2,'0') + 's';
+}
+setInterval(() => { if($('lbPrelock').style.display !== 'none') updateCountdown(); }, 1000);   // display only, no database reads
+
+function syncLeaderboardListener(){
+  const want = configState === 'ok' && canListBrackets() && lbInView && !document.hidden;
+  if(want && !lbUnsubs.length){
+    $('boardStatus').textContent = 'Loading…';
+    const onErr = e => { console.error('leaderboard listener', e); detachLeaderboard(); $('boardStatus').textContent = 'Could not load the leaderboard: ' + errText(e); };
+    lbUnsubs.push(onSnapshot(collection(db, 'brackets'), snap => {
+      lbBracketDocs = snap.docs.map(d => ({id:d.id, ...d.data()}));
+      renderLeaderboard();
+    }, onErr));
+    lbUnsubs.push(onSnapshot(doc(db, 'official', 'main'), snap => {
+      const o = snap.exists() ? snap.data() : {};
+      lbOfficial = o.picks || {}; lbOfficialTotal = o.finalTotal != null ? o.finalTotal : null;
+      renderLeaderboard();
+    }, onErr));
+  } else if(!want && lbUnsubs.length){
+    detachLeaderboard();
+  }
+}
+function detachLeaderboard(){ lbUnsubs.forEach(u => u()); lbUnsubs = []; }
+
+function renderLeaderboard(){
+  if(!lbBracketDocs) return;
+  const tbody = document.querySelector('#lbTable tbody');
+  const entries = lbBracketDocs.map(d => {
+    const s = scoreEntry(d.picks || {}, lbOfficial);
+    return {label:d.bracketName || d.name, name:d.name, bracketName:d.bracketName, picks:d.picks || {}, tiebreak:d.tiebreak, ts:tsMs(d.ts), points:s.points, max:s.max};
+  });
+  rankEntries(entries, lbOfficialTotal);
   lbEntries = entries;
-  const revealed = entriesLocked() || isVip;
+  if(!entries.length){ tbody.innerHTML = ''; $('boardStatus').textContent = 'No brackets saved yet.'; renderChat(); return; }
   tbody.innerHTML = entries.map((e,i) => {
     const champ = e.picks.final ? teamOf(e.picks.final).name : '—';
-    return '<tr data-idx="' + i + '"><td>' + (i+1) + '</td><td>' + esc(e.name) + '</td><td>' + (revealed ? esc(champ) : '🔒') +
+    return '<tr data-idx="' + i + '"><td>' + (i+1) + '</td><td>' + esc(e.label) + '</td><td>' + esc(champ) +
       '</td><td><span class="pill">' + e.points + '</span></td><td>' + e.max + '</td></tr>';
   }).join('');
   tbody.querySelectorAll('tr').forEach(tr => {
     tr.onclick = function(){
       const entry = lbEntries[parseInt(tr.dataset.idx, 10)];
-      if(!revealed){ status.textContent = 'Brackets are hidden until entries close, so nobody can copy picks.'; return; }
-      document.getElementById('lbDetailName').textContent = entry.name + ' — tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—');
-      document.getElementById('lbDetailWrap').style.display = 'block';
-      renderBracket(document.getElementById('bracketLbDetail'), entry.picks, {editable:false, official:lbOfficial});
-      document.getElementById('lbDetailWrap').scrollIntoView({behavior:'smooth'});
+      $('lbDetailName').textContent = entry.label + ' — tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—');
+      $('lbDetailWrap').style.display = 'block';
+      renderBracket($('bracketLbDetail'), entry.picks, {editable:false, official:lbOfficial});
+      $('lbDetailWrap').scrollIntoView({behavior:'smooth'});
     };
   });
-  status.textContent = entries.length + ' bracket' + (entries.length===1?'':'s') + ' · ' + Object.keys(lbOfficial).length + ' of ' + TOTAL_MATCHES + ' games final · updated ' + new Date().toLocaleTimeString();
+  $('boardStatus').textContent = entries.length + ' bracket' + (entries.length===1?'':'s') + ' · ' + Object.keys(lbOfficial).length + ' of ' + TOTAL_MATCHES + ' final · live';
+  renderChat();   // refresh ranks next to chat names
 }
-document.getElementById('btnRefreshBoard').onclick = refreshLeaderboard;
-document.getElementById('btnCloseLbDetail').onclick = () => { document.getElementById('lbDetailWrap').style.display = 'none'; };
-let lbPoll = null;
-document.querySelectorAll('.tabbtn').forEach(btn => btn.addEventListener('click', function(){
-  if(lbPoll){ clearInterval(lbPoll); lbPoll = null; }
-  if(btn.dataset.tab === 'board'){ refreshLeaderboard(); lbPoll = setInterval(refreshLeaderboard, 30000); }
-}));
+$('btnCloseLbDetail').onclick = () => { $('lbDetailWrap').style.display = 'none'; };
 
 /* =====================================================================
-   ADMIN
+   TRASH TALK — newest 50 messages, live only while the panel is on screen
+   ===================================================================== */
+let chatDocs = null, chatUnsub = null, chatInView = false, lastSentAt = 0, chatFirstPaint = true;
+const chatList = $('chatList'), chatAuthorEl = $('chatAuthor'), chatTextEl = $('chatText');
+
+function syncChatListener(){
+  const want = chatInView && !document.hidden;
+  if(want && !chatUnsub){
+    $('chatStatus').textContent = ''; $('chatErr').textContent = '';
+    chatUnsub = onSnapshot(query(collection(db, 'chat'), orderBy('ts', 'desc'), limit(CHAT_LIMIT)), snap => {
+      chatDocs = snap.docs.map(d => ({id:d.id, ...d.data({serverTimestamps:'estimate'})})).reverse();
+      renderChat();
+    }, e => {
+      console.error('chat listener', e);
+      chatUnsub = null;
+      $('chatStatus').textContent = 'offline';
+      $('chatErr').textContent = 'Could not load the chat: ' + errText(e);
+    });
+  } else if(!want && chatUnsub){
+    chatUnsub(); chatUnsub = null;
+  }
+}
+function rankLookup(){   // decorative: exact bracket-name / entrant-name match, only once standings are public
+  const map = new Map();
+  if(!entriesLocked() || !lbEntries.length) return map;
+  lbEntries.forEach((e, i) => [e.bracketName, e.name].forEach(n => { if(n && !map.has(n)) map.set(n, i+1); }));
+  return map;
+}
+function renderChat(){
+  if(!chatDocs) return;
+  const atBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 60;
+  if(!chatDocs.length){
+    chatList.innerHTML = '<div class="chat-empty">No trash talk yet. Say something.</div>';
+  } else {
+    const ranks = rankLookup();
+    chatList.innerHTML = chatDocs.map(m => {
+      const r = ranks.get(m.author);
+      return '<div class="cm"><div class="cm-h"><span class="cm-a">' + esc(m.author) + '</span>' +
+        (r ? '<span class="cm-r">#' + r + '</span>' : '') +
+        '<span class="cm-t">' + esc(relTime(tsMs(m.ts))) + '</span>' +
+        (isAdmin ? '<button class="cm-del" data-id="' + esc(m.id) + '">Delete</button>' : '') +
+        '</div><div class="cm-x">' + esc(m.text) + '</div></div>';
+    }).join('');
+  }
+  if(atBottom || chatFirstPaint){ chatList.scrollTop = chatList.scrollHeight; chatFirstPaint = false; }
+}
+setInterval(() => { if(chatUnsub) renderChat(); }, 30000);   // refresh the "5m ago" labels (no reads)
+
+chatList.addEventListener('click', async e => {
+  const btn = e.target.closest('.cm-del');
+  if(!btn || !isAdmin) return;
+  if(!confirm('Delete this message?')) return;
+  try{ await deleteDoc(doc(db, 'chat', btn.dataset.id)); }
+  catch(err){ $('chatErr').textContent = 'Delete failed: ' + errText(err); }
+});
+
+/* Author name: whatever they set last time; otherwise their bracket name / name from the form. */
+const AUTHOR_KEY = 'cfp:chatAuthor';
+chatAuthorEl.value = lsGet(AUTHOR_KEY) || '';
+function syncChatAuthorDefault(){
+  if(lsGet(AUTHOR_KEY)) return;
+  const v = ($('inpBn').value.trim() || $('inpName').value.trim()).slice(0, 40);
+  if(v) chatAuthorEl.value = v;
+}
+['inpName','inpBn'].forEach(id => $(id).addEventListener('change', syncChatAuthorDefault));
+chatAuthorEl.addEventListener('change', () => {
+  const v = chatAuthorEl.value.trim().slice(0, 40);
+  chatAuthorEl.value = v;
+  lsSet(AUTHOR_KEY, v);
+});
+chatTextEl.addEventListener('input', () => {
+  const n = chatTextEl.value.length;
+  $('chatCount').textContent = n > CHAT_MAX_LEN - 60 ? (CHAT_MAX_LEN - n) + ' left' : '';
+});
+
+$('chatForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const err = $('chatErr'); err.textContent = '';
+  const text = chatTextEl.value.trim();
+  if(!text) return;
+  if(text.length > CHAT_MAX_LEN){ err.textContent = 'Keep it under ' + CHAT_MAX_LEN + ' characters.'; return; }
+  syncChatAuthorDefault();
+  const author = chatAuthorEl.value.trim().slice(0, 40);
+  if(!author){ err.textContent = 'Add your name next to "Posting as" first.'; chatAuthorEl.focus(); return; }
+  if(Date.now() - lastSentAt < CHAT_GAP_MS){ err.textContent = 'Easy there — one message every 3 seconds.'; return; }
+  lastSentAt = Date.now();
+  lsSet(AUTHOR_KEY, author);
+  // Clear the box right away so anything typed while the send is in flight isn't wiped; restore it on failure.
+  chatTextEl.value = ''; $('chatCount').textContent = '';
+  try{
+    await ensureSignedIn();
+    await addDoc(collection(db, 'chat'), {text:text, author:author, ts:serverTimestamp()});
+    chatList.scrollTop = chatList.scrollHeight;
+  }catch(e2){
+    lastSentAt = 0;
+    if(!chatTextEl.value) chatTextEl.value = text;
+    err.textContent = 'Could not send: ' + errText(e2);
+  }
+});
+
+/* =====================================================================
+   Visibility: listeners attach only while their panel is on screen and the tab is visible
+   ===================================================================== */
+const paneIO = new IntersectionObserver(entries => entries.forEach(en => {
+  if(en.target.id === 'leaderboard'){ lbInView = en.isIntersecting; syncLeaderboardListener(); }
+  else { chatInView = en.isIntersecting; syncChatListener(); }
+}));
+paneIO.observe($('leaderboard')); paneIO.observe($('trashtalk'));
+document.addEventListener('visibilitychange', () => { syncLeaderboardListener(); syncChatListener(); });
+
+/* Navbar: highlight every section crossing a band just below the navbar (on desktop the top two sit side by side). */
+const navLinks = Array.from(document.querySelectorAll('.topnav a[data-sec]'));
+const onScreen = new Set();
+const navIO = new IntersectionObserver(entries => {
+  entries.forEach(en => en.isIntersecting ? onScreen.add(en.target.id) : onScreen.delete(en.target.id));
+  navLinks.forEach(a => a.classList.toggle('active', onScreen.has(a.dataset.sec)));
+}, {rootMargin:'-130px 0px -55% 0px'});
+navLinks.forEach(a => navIO.observe($(a.dataset.sec)));
+
+/* =====================================================================
+   ADMIN — Google sign-in; the rules only honour ADMIN_EMAIL
    ===================================================================== */
 const officialPicks = {};
-const bracketAdminEl = document.getElementById('bracketAdmin');
+const bracketAdminEl = $('bracketAdmin');
 renderBracket(bracketAdminEl, officialPicks, {editable:true});
 
 function buildCfgRows(){
-  document.getElementById('cfgRows').innerHTML = TEAMS.map(t =>
+  $('cfgRows').innerHTML = TEAMS.map(t =>
     '<div class="cfgrow"><div class="sd">#' + t.seed + '</div>' +
     '<input type="text" data-seed="' + t.seed + '" value="' + esc(fieldSet ? t.name : '') + '" placeholder="Team for seed ' + t.seed + '">' +
     '<input type="color" data-color="' + t.seed + '" value="' + esc(t.color || '#9aa3b2') + '"></div>').join('');
 }
 buildCfgRows();
 
-document.getElementById('btnSaveField').onclick = async function(){
-  const msg = document.getElementById('fieldMsg');
+function renderAdminState(){
+  const u = auth.currentUser;
+  $('adminGate').style.display = isAdmin ? 'none' : '';
+  $('adminContent').style.display = isAdmin ? '' : 'none';
+  const googleNonAdmin = !!(u && !u.isAnonymous && !isAdmin);
+  $('adminGateText').textContent = googleNonAdmin ? ('Signed in as ' + (u.email || 'unknown') + ', which is not the organizer account.') : 'Organizer only.';
+  $('btnAdminSignIn').style.display = googleNonAdmin ? 'none' : '';
+  $('btnAdminSignOutGate').style.display = googleNonAdmin ? '' : 'none';
+  if(isAdmin) $('adminWho').textContent = 'Signed in as ' + u.email;
+}
+async function loadAdminData(){
+  await configLoaded;
+  $('inpDeadline').value = isoET(deadlineMs);
+  buildCfgRows(); loadOfficialResults(); loadSubmissions();
+}
+let adminLoaded = false;
+onAuthStateChanged(auth, u => {
+  const was = isAdmin;
+  isAdmin = userIsAdmin(u);
+  resolveAuthReady();
+  renderAdminState();
+  if(isAdmin && !adminLoaded){ adminLoaded = true; loadAdminData(); }
+  if(!isAdmin) adminLoaded = false;
+  if(was !== isAdmin){ renderLbPanel(); renderChat(); }
+});
+$('btnAdminSignIn').onclick = async function(){
+  $('adminErr').textContent = '';
+  try{ await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch(e){
+    if(e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+    $('adminErr').textContent = e.code === 'auth/popup-blocked' ? 'Your browser blocked the sign-in popup. Allow popups for this site and try again.' : ('Sign-in failed: ' + (e.message || e.code));
+  }
+};
+$('btnAdminSignOut').onclick = $('btnAdminSignOutGate').onclick = () => signOut(auth);
+
+$('btnSaveField').onclick = async function(){
+  const msg = $('fieldMsg');
   const teams = [];
   for(let s = 1; s <= 12; s++){
     const name = document.querySelector('input[data-seed="' + s + '"]').value.trim();
@@ -727,92 +1098,108 @@ document.getElementById('btnSaveField').onclick = async function(){
     if(!name){ msg.style.color = '#ff9b8a'; msg.textContent = 'Seed ' + s + ' needs a team name.'; return; }
     teams.push({seed:s, name:name, color:color});
   }
-  const dl = document.getElementById('inpDeadline').value.trim();
-  if(isNaN(Date.parse(dl))){ msg.style.color = '#ff9b8a'; msg.textContent = 'Deadline format looks wrong. Example: 2026-12-18T20:00:00-05:00'; return; }
+  const dl = $('inpDeadline').value.trim();
+  const dlMs = Date.parse(dl);
+  if(isNaN(dlMs)){ msg.style.color = '#ff9b8a'; msg.textContent = 'Deadline format looks wrong. Example: 2026-12-18T20:00:00-05:00'; return; }
   msg.style.color = ''; msg.textContent = 'Saving...';
-  const res = await storeSet(KEY_PREFIX + 'config', JSON.stringify({teams:teams, deadline:dl, updatedAt:Date.now()}));
-  msg.style.color = res.ok ? '#7ee0a8' : '#ff9b8a';
-  msg.textContent = res.ok ? 'Saved — the bracket is now open to everyone.' : ('Save failed: ' + res.error);
-  if(res.ok){ TEAMS = teams; fieldSet = true; deadlineStr = dl; deadlineMs = Date.parse(dl); updateBanner();
-    renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
-    renderBracket(bracketAdminEl, officialPicks, {editable:true}); }
-};
-
-document.getElementById('btnUnlock').onclick = function(){
-  if(document.getElementById('pinInput').value === ADMIN_PIN){
-    document.getElementById('pinGate').style.display = 'none';
-    document.getElementById('adminContent').style.display = 'block';
-    document.getElementById('inpDeadline').value = deadlineStr;
-    buildCfgRows(); loadOfficialResults(); loadSubmissions();
-  } else document.getElementById('pinErr').textContent = 'Incorrect PIN.';
+  try{
+    await setDoc(doc(db, 'config', 'main'), {teams:teams, deadline:Timestamp.fromMillis(dlMs), updatedAt:serverTimestamp()});
+  }catch(e){ msg.style.color = '#ff9b8a'; msg.textContent = 'Save failed: ' + errText(e); return; }
+  msg.style.color = '#7ee0a8'; msg.textContent = 'Saved — the bracket is now open to everyone.';
+  TEAMS = teams; fieldSet = true; configState = 'ok'; deadlineMs = dlMs;
+  onStateChange();
+  renderBracket(bracketAdminEl, officialPicks, {editable:true});
 };
 
 async function loadOfficialResults(){
-  const msg = document.getElementById('resultsMsg');
+  const msg = $('resultsMsg');
   msg.className = 'msg'; msg.textContent = 'Loading official results...';
-  const res = await storeGet(KEY_PREFIX + 'official');
-  if(res && res.value){
-    const data = JSON.parse(res.value);
+  let snap;
+  try{ snap = await getDoc(doc(db, 'official', 'main')); }
+  catch(e){ msg.className = 'msg err'; msg.textContent = 'Could not load: ' + errText(e); return; }
+  if(snap.exists()){
+    const data = snap.data();
     Object.keys(officialPicks).forEach(k => delete officialPicks[k]);
     Object.assign(officialPicks, data.picks || {});
-    document.getElementById('admTb').value = data.finalTotal != null ? data.finalTotal : '';
+    $('admTb').value = data.finalTotal != null ? data.finalTotal : '';
     renderBracket(bracketAdminEl, officialPicks, {editable:true});
-    document.getElementById('lastUpdated').textContent = data.updatedAt ? ('Last updated: ' + new Date(data.updatedAt).toLocaleString()) : '';
+    $('lastUpdated').textContent = data.updatedAt ? ('Last updated: ' + new Date(tsMs(data.updatedAt)).toLocaleString()) : '';
     msg.className = 'msg ok'; msg.textContent = 'Loaded official results.';
   } else { msg.className = 'msg'; msg.textContent = 'No official results saved yet — click the winner of each game as it finishes.'; }
 }
-document.getElementById('btnLoadResults').onclick = loadOfficialResults;
-document.getElementById('btnSaveResults').onclick = async function(){
-  const msg = document.getElementById('resultsMsg');
+$('btnLoadResults').onclick = loadOfficialResults;
+$('btnSaveResults').onclick = async function(){
+  const msg = $('resultsMsg');
   msg.className = 'msg'; msg.textContent = 'Saving official results...';
-  const tb = document.getElementById('admTb').value.trim();
-  const res = await storeSet(KEY_PREFIX + 'official', JSON.stringify({picks:officialPicks, finalTotal: tb === '' ? null : Number(tb), updatedAt:Date.now()}));
-  msg.className = res.ok ? 'msg ok' : 'msg err';
-  msg.textContent = res.ok ? 'Saved. Leaderboard updates on its next refresh.' : ('Save failed: ' + res.error);
-  if(res.ok) document.getElementById('lastUpdated').textContent = 'Last updated: ' + new Date().toLocaleString();
+  const tb = $('admTb').value.trim();
+  try{
+    await setDoc(doc(db, 'official', 'main'), {picks:{...officialPicks}, finalTotal: tb === '' ? null : Number(tb), updatedAt:serverTimestamp()});
+  }catch(e){ msg.className = 'msg err'; msg.textContent = 'Save failed: ' + errText(e); return; }
+  msg.className = 'msg ok'; msg.textContent = 'Saved. The leaderboard updates live.';
+  $('lastUpdated').textContent = 'Last updated: ' + new Date().toLocaleString();
 };
 
 function renderPayments(rows){   // who owes what — one line per Venmo account, however many brackets they entered
   const by = {};
   rows.forEach(d => {
-    const k = slug(d.venmo);
-    (by[k] = by[k] || {venmo:d.venmo, names:new Set(), n:0}).n++;
+    const k = slug(d.venmo) || '(missing)';
+    (by[k] = by[k] || {venmo:d.venmo || '(missing)', names:new Set(), n:0}).n++;
     by[k].names.add(d.name);
   });
   const list = Object.values(by).sort((a,b) => b.n - a.n);
   const total = list.reduce((s,x) => s + x.n, 0);
-  document.getElementById('payStatus').textContent = list.length + ' Venmo account' + (list.length===1?'':'s') + ' · ' + total + ' bracket' + (total===1?'':'s') + ' · $' + (total*ENTRY_FEE) + ' expected at $' + ENTRY_FEE + ' each';
+  $('payStatus').textContent = list.length + ' Venmo account' + (list.length===1?'':'s') + ' · ' + total + ' bracket' + (total===1?'':'s') + ' · $' + (total*ENTRY_FEE) + ' expected at $' + ENTRY_FEE + ' each';
   document.querySelector('#payTable tbody').innerHTML = list.map(x =>
     '<tr><td>' + esc(x.venmo) + '</td><td>' + esc([...x.names].join(', ')) + '</td><td>' + x.n + '</td><td>$' + (x.n*ENTRY_FEE) + '</td></tr>').join('');
 }
 async function loadSubmissions(){
-  const status = document.getElementById('submissionsStatus');
+  const status = $('submissionsStatus');
   const tbody = document.querySelector('#submissionsTable tbody');
   status.textContent = 'Loading submissions...'; tbody.innerHTML = '';
-  const bulk = await storeBulk(KEY_PREFIX + 'bracket:');
-  if(!bulk){ status.textContent = 'Could not reach the database.'; return; }
-  const rows = bulk.records.filter(r => r.value).map(r => JSON.parse(r.value));
+  let bSnap, pSnap;
+  try{ [bSnap, pSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDocs(collection(db, 'payments'))]); }
+  catch(e){ status.textContent = 'Could not load: ' + errText(e); return; }
+  const pay = Object.fromEntries(pSnap.docs.map(d => [d.id, d.data()]));
+  const rows = bSnap.docs.map(d => ({id:d.id, ...d.data(), venmo:(pay[d.id] || {}).venmo || ''}));
   if(!rows.length){ status.textContent = 'No brackets submitted yet.'; renderPayments([]); return; }
-  rows.sort((a,b) => (a.ts||0) - (b.ts||0));
+  rows.sort((a,b) => (tsMs(a.ts)||0) - (tsMs(b.ts)||0));
   status.textContent = rows.length + ' bracket' + (rows.length===1?'':'s') + ' submitted';
   renderPayments(rows);
   tbody.innerHTML = rows.map((d,i) =>
-    '<tr><td>' + esc(d.bracketName || d.name) + '</td><td>' + esc(d.venmo) + '</td><td>' + (d.ts ? fmtET(d.ts) : '—') + '</td><td>' +
+    '<tr><td>' + esc(d.bracketName || d.name) + '</td><td>' + esc(d.venmo || '—') + '</td><td>' + (d.ts ? fmtET(d.ts) : '—') + '</td><td>' +
     esc(d.picks && d.picks.final ? teamOf(d.picks.final).name : '—') + '</td><td>' + (d.tiebreak != null ? esc(d.tiebreak) : '—') +
-    '</td><td><button class="btn btn-ghost" data-idx="' + i + '" style="padding:4px 10px; font-size:10.5px;">View</button></td></tr>').join('');
-  tbody.querySelectorAll('button[data-idx]').forEach(btn => btn.onclick = function(){
-    const d = rows[parseInt(btn.dataset.idx, 10)];
-    document.getElementById('submissionDetailName').textContent = d.name + ' — ' + d.venmo;
-    document.getElementById('submissionDetailWrap').style.display = 'block';
-    renderBracket(document.getElementById('bracketSubmissionDetail'), d.picks || {}, {editable:false});
-    document.getElementById('submissionDetailWrap').scrollIntoView({behavior:'smooth'});
+    '</td><td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm" data-view="' + i + '">View</button> ' +
+    '<button class="btn btn-ghost btn-sm" data-del="' + i + '" style="color:#ff9b8a;">Delete</button></td></tr>').join('');
+  tbody.querySelectorAll('button[data-view]').forEach(btn => btn.onclick = function(){
+    const d = rows[parseInt(btn.dataset.view, 10)];
+    $('submissionDetailName').textContent = d.name + ' — ' + (d.venmo || 'no Venmo on file');
+    $('submissionDetailWrap').style.display = 'block';
+    renderBracket($('bracketSubmissionDetail'), d.picks || {}, {editable:false});
+    $('submissionDetailWrap').scrollIntoView({behavior:'smooth'});
+  });
+  tbody.querySelectorAll('button[data-del]').forEach(btn => btn.onclick = async function(){
+    const d = rows[parseInt(btn.dataset.del, 10)];
+    if(!confirm('Permanently delete "' + (d.bracketName || d.name) + '" and its payment record?')) return;
+    try{
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'brackets', d.id)); batch.delete(doc(db, 'payments', d.id));
+      await batch.commit();
+    }catch(e){ status.textContent = 'Delete failed: ' + errText(e); return; }
+    loadSubmissions();
   });
 }
-document.getElementById('btnLoadSubmissions').onclick = loadSubmissions;
-document.getElementById('btnCloseSubmissionDetail').onclick = () => { document.getElementById('submissionDetailWrap').style.display = 'none'; };
+$('btnLoadSubmissions').onclick = loadSubmissions;
+$('btnCloseSubmissionDetail').onclick = () => { $('submissionDetailWrap').style.display = 'none'; };
 
-loadConfig();
-updateBanner();
+/* Emulator-only hook so automated tests can sign in as a Google user without a real popup. */
+if(USE_EMULATOR){
+  window.__cfpTest = {
+    signInGoogle: email => signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({sub:'test-' + email, email:email, email_verified:true}))),
+    signOut: () => signOut(auth),
+  };
+}
+
+const configLoaded = loadConfig();
 updateProgress();
 </script>
 </body>

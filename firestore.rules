@@ -1,0 +1,67 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'nickydollars@gmail.com';
+    }
+    function cfgPath() { return /databases/$(database)/documents/config/main; }
+    function entriesOpen() {
+      return exists(cfgPath()) && request.time < get(cfgPath()).data.deadline;
+    }
+    function locked() {
+      return exists(cfgPath()) && request.time >= get(cfgPath()).data.deadline;
+    }
+    function isStr(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+    function validBracket() {
+      return request.resource.data.keys().hasOnly(['name','bracketName','slot','picks','tiebreak','ts'])
+        && request.resource.data.keys().hasAll(['name','slot','picks','ts'])
+        && isStr(request.resource.data.name, 40)
+        && (!('bracketName' in request.resource.data) || (request.resource.data.bracketName is string && request.resource.data.bracketName.size() <= 40))
+        && request.resource.data.slot is int && request.resource.data.slot >= 1 && request.resource.data.slot <= 5
+        && request.resource.data.picks is map && request.resource.data.picks.size() <= 11
+        && request.resource.data.ts == request.time
+        && (!('tiebreak' in request.resource.data) || request.resource.data.tiebreak == null
+            || (request.resource.data.tiebreak is int && request.resource.data.tiebreak >= 0 && request.resource.data.tiebreak <= 400));
+    }
+
+    match /config/{doc}   { allow read: if true; allow write: if isAdmin(); }
+    match /official/{doc} { allow read: if true; allow write: if isAdmin(); }
+
+    match /brackets/{id} {
+      allow get: if true;
+      allow list: if locked() || isAdmin();
+      allow create: if isAdmin() || (signedIn() && entriesOpen() && validBracket());
+      allow update: if isAdmin() || (signedIn() && entriesOpen() && validBracket()
+                       && request.resource.data.slot == resource.data.slot);
+      allow delete: if isAdmin();
+    }
+
+    match /payments/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() || (signedIn() && entriesOpen()
+        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts'])
+        && isStr(request.resource.data.venmo, 60) && isStr(request.resource.data.name, 40)
+        && request.resource.data.ts == request.time);
+      allow update: if isAdmin() || (signedIn() && entriesOpen()
+        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts'])
+        && request.resource.data.venmo == resource.data.venmo
+        && isStr(request.resource.data.name, 40)
+        && request.resource.data.ts == request.time);
+      allow delete: if isAdmin();
+    }
+
+    match /chat/{msg} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['text','author','ts'])
+        && isStr(request.resource.data.text, 280) && isStr(request.resource.data.author, 40)
+        && request.resource.data.ts == request.time;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+  }
+}
