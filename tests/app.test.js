@@ -195,8 +195,11 @@ describe('app against the emulators', () => {
 
     await page.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
     await waitFor(page, () => document.getElementById('adminContent').style.display !== 'none');
-    await waitFor(page, () => document.querySelectorAll('#payTable tbody tr').length === 1);
-    assert.match(await text(page, '#payTable tbody tr'), /@tester.*2.*\$40/s);   // $20 per bracket
+    await waitFor(page, () => document.querySelectorAll('#payTable tbody tr').length === 2);   // one row per bracket
+    assert.equal(await text(page, '#psEntered'), '2');
+    assert.equal(await text(page, '#psPaid'), '0');
+    assert.equal(await text(page, '#psPot'), '$0');
+    assert.equal(await text(page, '#psOwed'), '$40');   // $20 per bracket
     await waitFor(page, () => document.querySelectorAll('#submissionsTable tbody tr').length === 2);
     const sub = await page.locator('#submissionsTable tbody tr').allTextContents();
     assert.ok(sub.some(r => r.startsWith('Pat DoeUpset Special')) && sub.some(r => r.startsWith('Pat DoeBracket 1')), 'submissions: person, then bracket');
@@ -489,5 +492,121 @@ describe('app against the emulators', () => {
     await waitFor(a, () => document.querySelectorAll('#chatList .cm').length >= 30);
     assert.ok(!(await a.locator('#btnHideChat').isVisible()), 'the admin chat stays open');
     await a.context().close();
+  });
+
+  test('Payments: Paid checkbox saves at once, filters + search, pot totals, works without a payment doc', async () => {
+    await setConfig(env, OPEN);
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'brackets', 'nopaymentdoc0001'),
+      { name: 'Walk In', bracketName: 'Cash Bracket', slot: 1, picks: {}, tiebreak: 40, ts: Timestamp.now() }));
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr').length >= 3);
+    const total = Number(await text(a, '#psEntered'));
+    assert.equal(await text(a, '#psPaid'), '0');
+    assert.equal(await text(a, '#psOwed'), '$' + total * 20);
+    assert.equal(await a.locator('#payTable tr.unpaid').count(), total, 'unpaid rows are marked');
+
+    await a.check('#payTable input[data-pay="nopaymentdoc0001"]');
+    await waitFor(a, () => /Saved/.test(document.querySelector('#payTable tr[data-id="nopaymentdoc0001"]').textContent));
+    const pay = (await dbDocs('payments')).find(d => d.id === 'nopaymentdoc0001');
+    assert.equal(pay.paid, true); assert.ok(pay.paidAt instanceof Timestamp, 'paidAt is a server timestamp');
+    assert.equal(await text(a, '#psPaid'), '1');
+    assert.equal(await text(a, '#psPot'), '$20');
+    assert.equal(await text(a, '#psOwed'), '$' + (total - 1) * 20);
+    await waitFor(a, () => true);
+    let lb; for (let t = 0; t < 50 && !(lb && lb.potPaid === 20); t++) { lb = (await dbDocs('leaderboard')).find(d => d.id === 'main'); await new Promise(r => setTimeout(r, 100)); }
+    assert.equal(lb.potPaid, 20); assert.equal(lb.paidCount, 1);
+    assert.ok(!('rows' in lb) || lb.rows.every(r => !('paid' in r) && !('venmo' in r)), 'no per-person paid status in the public summary');
+
+    await a.click('[data-payf="paid"]');
+    assert.equal(await a.locator('#payTable tbody tr').count(), 1);
+    await a.click('[data-payf="unpaid"]');
+    assert.equal(await a.locator('#payTable tbody tr').count(), total - 1);
+    await a.click('[data-payf="all"]');
+    await a.fill('#paySearch', 'cash brack');
+    assert.equal(await a.locator('#payTable tbody tr').count(), 1);
+    await a.fill('#paySearch', 'walk');
+    assert.equal(await a.locator('#payTable tbody tr').count(), 1);
+    await a.fill('#paySearch', '');
+
+    await a.uncheck('#payTable input[data-pay="nopaymentdoc0001"]');
+    await waitFor(a, () => document.getElementById('psPaid').textContent === '0');
+    assert.equal((await dbDocs('payments')).find(d => d.id === 'nopaymentdoc0001').paid, false);
+    await a.check('#payTable input[data-pay="nopaymentdoc0001"]');   // leave it paid for the pot test
+    await waitFor(a, () => document.getElementById('psPaid').textContent === '1');
+    await a.context().close();
+  });
+
+  test('pot on the leaderboard: one number for members after lock; hidden when showPotPublicly is off', async () => {
+    await setConfig(env, LOCKED);
+    await rebuildAsAdmin();
+    const m = await openPage();
+    await waitFor(m, () => !document.getElementById('potLine').hidden);
+    assert.equal(await text(m, '#potLine'), 'Pot: $20');
+    await m.context().close();
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.getElementById('adminContent').style.display !== 'none');
+    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr').length > 0);
+    await a.uncheck('#chkShowPot');
+    await waitFor(a, () => /hidden/.test(document.getElementById('payStatus').textContent));
+    assert.equal((await dbDocs('config')).find(d => d.id === 'settings').showPotPublicly, false);
+    await a.context().close();
+    const m2 = await openPage();
+    await waitFor(m2, () => document.querySelectorAll('#lbTable tbody tr').length > 0);
+    assert.ok(await m2.locator('#potLine').isHidden());
+    await m2.context().close();
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'config/settings'), { showPotPublicly: true }, { merge: true }));
+  });
+
+  test('Download / Print PDF: own bracket, all my brackets (one per page), leaderboard bracket with ✓/✗', async () => {
+    const stubPrint = p => p.evaluate(() => { window.__prints = []; window.print = () => { window.__prints.push({ title: document.title, pages: document.querySelectorAll('#printArea .print-page').length }); window.dispatchEvent(new Event('afterprint')); }; });   // real browsers fire afterprint when the dialog closes
+    const pdfPages = async p => { const buf = await p.pdf({ format: 'Letter', landscape: true, preferCSSPageSize: true, printBackground: true }); return (buf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length; };
+
+    await setConfig(env, OPEN);
+    const page = await openPage();
+    await stubPrint(page);
+    await page.fill('#inpVenmo', 'tester');
+    await page.click('#btnLoad');
+    await waitFor(page, () => document.querySelectorAll('#myList .chip').length === 2);
+    assert.ok(await page.locator('#btnPrintAll').isVisible(), '"Print all my brackets" appears with more than one');
+    await page.locator('#myList .chip', { hasText: '#2' }).click();
+    await page.click('#btnPrint');
+    let pr = await page.evaluate(() => window.__prints);
+    assert.equal(pr.length, 1);
+    assert.equal(pr[0].title, 'CFP Pool 2026 - Pat Doe - Upset Special');
+    assert.equal(pr[0].pages, 1);
+    assert.equal(await page.title(), 'College Football Playoff Pool 2026', 'title restored after printing (afterprint/timeout)');
+    const head = await page.evaluate(() => document.querySelector('#printArea .print-page').innerText);
+    for (const s of ['College Football Playoff Pool 2026', 'Pat Doe', 'Upset Special', 'Champion pick:', 'Tiebreaker', 'Entered:', 'First Round 1', 'Quarterfinals 2', 'Semifinals 4', 'National Championship 8', 'BYE'])
+      assert.ok(head.includes(s), 'print page shows ' + s);
+    await page.emulateMedia({ media: 'print' });
+    for (const sel of ['.topnav', '#leaderboard', '#trashtalk', '#mybracket', '#admin', '#rules', '#statusBanner'])
+      assert.ok(await page.locator(sel).first().isHidden(), sel + ' hidden in print');
+    assert.ok(await page.locator('#printArea').isVisible());
+    assert.equal(await pdfPages(page), 1, 'one bracket = one landscape page');
+    await page.emulateMedia({ media: 'screen' });
+    await page.click('#btnPrintAll');
+    pr = await page.evaluate(() => window.__prints);
+    assert.equal(pr[1].pages, 2);
+    assert.equal(pr[1].title, 'CFP Pool 2026 - Pat Doe - All brackets');
+    await page.emulateMedia({ media: 'print' });   // page.pdf() follows the emulated media; real printing always uses print
+    assert.equal(await pdfPages(page), 2, 'print all = one page per bracket');
+    await page.context().close();
+
+    await setConfig(env, LOCKED);
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'official/main'),
+      { picks: { r89: 8, r710: 7, r611: 11, r512: 12 }, finalTotal: null, updatedAt: Timestamp.now() }));
+    await rebuildAsAdmin();
+    const m = await openPage();
+    await stubPrint(m);
+    await waitFor(m, () => document.querySelectorAll('#lbTable tbody tr').length > 0);
+    await m.locator('#lbTable tbody tr', { hasText: 'Pat Doe' }).first().click();
+    await waitFor(m, () => document.querySelectorAll('#bracketLbDetail .match').length > 0);
+    await m.click('#btnPrintLb');
+    const marks = await m.evaluate(() => ({ ok: document.querySelectorAll('#printArea .teambtn.correct.picked').length, bad: document.querySelectorAll('#printArea .teambtn.wrong.picked').length, key: document.querySelector('#printArea .pp-key').innerText }));
+    assert.ok(marks.ok + marks.bad > 0, 'graded picks are marked');
+    assert.match(marks.key, /✓ correct · ✗ wrong/);
+    await m.context().close();
   });
 });

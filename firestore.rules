@@ -144,8 +144,11 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts'])
         && isStr(request.resource.data.venmo, 60) && isStr(request.resource.data.name, 40)
         && request.resource.data.ts == request.time);
+      // A member re-saving their bracket may refresh name/ts, but paid/paidAt (set by the admin) must pass through unchanged.
       allow update: if isAdmin() || (isMember() && entriesOpen()
-        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts'])
+        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts','paid','paidAt'])
+        && request.resource.data.get('paid', null) == resource.data.get('paid', null)
+        && request.resource.data.get('paidAt', null) == resource.data.get('paidAt', null)
         && request.resource.data.venmo == resource.data.venmo
         && isStr(request.resource.data.name, 40)
         && request.resource.data.ts == request.time);

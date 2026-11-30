@@ -237,6 +237,57 @@ describe('payments', () => {
   });
 });
 
+describe('payments: paid flag (admin only)', () => {
+  test('the admin marks paid / unpaid, including on a bracket with no payment doc yet', async () => {
+    await setConfig(OPEN);
+    await setDoc(doc(await member(), 'payments/b1'), payment());
+    await assertSucceeds(setDoc(doc(admin(), 'payments/b1'), { paid: true, paidAt: serverTimestamp() }, { merge: true }));
+    await assertSucceeds(setDoc(doc(admin(), 'payments/b1'), { paid: false, paidAt: null }, { merge: true }));
+    await assertSucceeds(setDoc(doc(admin(), 'payments/no-doc-yet'), { paid: true, paidAt: serverTimestamp() }, { merge: true }));
+  });
+  test('members can never read payments, mark themselves paid, change paid/paidAt, or delete', async () => {
+    await setConfig(OPEN);
+    const db = await member();
+    await assertFails(setDoc(doc(db, 'payments/b1'), payment({ paid: true })));                       // create with paid
+    await setDoc(doc(db, 'payments/b1'), payment());
+    await assertFails(setDoc(doc(db, 'payments/b1'), { paid: true }, { merge: true }));
+    await seed(d => setDoc(doc(d, 'payments/b1'), { paid: true, paidAt: Timestamp.now() }, { merge: true }));
+    await assertFails(setDoc(doc(db, 'payments/b1'), { paid: false }, { merge: true }));
+    await assertFails(setDoc(doc(db, 'payments/b1'), { paidAt: Timestamp.now() }, { merge: true }));
+    await assertFails(setDoc(doc(db, 'payments/b1'), payment()));                                      // full overwrite would drop paid
+    await assertFails(getDoc(doc(db, 'payments/b1')));
+    await assertFails(getDocs(collection(db, 'payments')));
+    await assertFails(getDocs(query(collection(db, 'payments'), where('paid', '==', true))));
+    await assertFails(deleteDoc(doc(db, 'payments/b1')));
+    await assertFails(setDoc(doc(outsider(), 'payments/b9'), payment()));
+  });
+  test('a member re-saving keeps the admin\'s paid flag (merge write passes paid/paidAt through unchanged)', async () => {
+    await setConfig(OPEN);
+    const db = await member();
+    await setDoc(doc(db, 'payments/b1'), payment());
+    await seed(d => setDoc(doc(d, 'payments/b1'), { paid: true, paidAt: Timestamp.now() }, { merge: true }));
+    await assertSucceeds(setDoc(doc(db, 'payments/b1'), payment({ name: 'Pat D.' }), { merge: true }));
+    let after; await seed(async d => { after = (await getDoc(doc(d, 'payments/b1'))).data(); });
+    assert.equal(after.paid, true);
+    assert.equal(after.name, 'Pat D.');
+  });
+});
+
+describe('brackets before lock: no browsing other people\'s brackets', () => {
+  test('members cannot list, filter or query brackets before lock (only an exact id can be fetched)', async () => {
+    await setConfig(OPEN);
+    await setDoc(doc(await member('m1'), 'brackets/b1'), bracket());
+    const other = await member('m2');
+    await assertFails(getDocs(collection(other, 'brackets')));
+    await assertFails(getDocs(query(collection(other, 'brackets'), where('name', '==', 'Pat Doe'))));
+    await assertFails(getDocs(query(collection(other, 'brackets'), where('slot', '==', 1))));
+    await assertFails(getDoc(doc(outsider(), 'brackets/b1')));
+    // Known limit, by design: an exact id (SHA-256 of a Venmo handle + slot) can be fetched by any member, so
+    // Find My Brackets works on a new phone. Knowing the id means knowing that person's handle.
+    await assertSucceeds(getDoc(doc(other, 'brackets/b1')));
+  });
+});
+
 describe('config and official', () => {
   test('anyone can read; only the verified admin email can write', async () => {
     await setConfig(OPEN);

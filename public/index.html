@@ -81,6 +81,20 @@
   .invlist code{ font-family:ui-monospace, Menlo, monospace; letter-spacing:.08em; color:var(--gold-bright); }
   .invlist .st-used{ color:rgba(246,243,234,.55); } .invlist .st-unused{ color:#7ee0a8; }
   .invlist li button{ margin-left:auto; }
+  .paystats{ display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; }
+  .paystats div{ background:rgba(255,255,255,0.04); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .paystats b{ display:block; font-family:'Anton',sans-serif; font-size:22px; color:var(--gold-bright); }
+  .paystats small{ font-family:'Oswald',sans-serif; text-transform:uppercase; letter-spacing:.05em; font-size:10.5px; color:rgba(246,243,234,.7); }
+  .chips{ display:flex; gap:6px; }
+  .paytable tr.unpaid td:first-child{ box-shadow:inset 3px 0 0 #ff9b8a; }
+  .paytable tr.unpaid .paylbl{ color:#ff9b8a; }
+  .paytable tr.paid .paylbl{ color:#7ee0a8; }
+  .paytable label{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+  .paytable input[type=checkbox]{ width:18px; height:18px; }
+  .flash{ color:#7ee0a8; font-size:12px; margin-left:6px; }
+  .potline{ font-family:'Oswald',sans-serif; letter-spacing:.04em; font-size:15px; color:var(--gold-bright); margin:0 0 8px; }
+  .printbox{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .printhint{ color:rgba(246,243,234,.55); }
   .btn.danger{ color:#ff9b8a; border-color:rgba(255,155,138,.5); }
   .banner{ max-width:680px; margin:20px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
     background:rgba(240,192,64,0.12); border:1px solid rgba(240,192,64,0.45); color:var(--gold-bright); }
@@ -226,6 +240,7 @@
     .rulesec{ padding:0 12px; }
     .rules-body{ grid-template-columns:1fr; gap:10px; }
     .setgrid{ grid-template-columns:1fr; }
+    .paystats{ grid-template-columns:repeat(2, minmax(0,1fr)); }
     .landing{ padding:0 12px; }
     .adminpreview{ margin:12px 12px 0; }
     #leaderboard.pane{ height:auto; min-height:0; max-height:70vh; }
@@ -259,23 +274,39 @@
     table.lb td{ overflow-wrap:anywhere; }
   }
 
+  /* ---- print / PDF: only #printArea is printed (one bracket per page) ---- */
+  #printArea{ display:none; }
   @media print{
-    @page{ size: letter landscape; margin: 0.3in; }
-    body{ background:#fff; color:#111; padding:0; }
-    .topnav, .toprow, #lbDetailWrap, #admin, .rulesec, #invite, .landing, .adminpreview, .entrybar, .actionbar, .msg, .banner, .sechead, .btn-bottom-save, .pickhint{ display:none !important; }
-    header{ background:none; border-bottom:1px solid #999; padding:2px 0 6px; }
-    .secwrap{ margin:0; padding:0; }
-    .presenter{ font-size:8px; color:#666; margin-top:3px; }
-    h1{ color:#111; font-size:22px; }
-    .print-only{ display:block !important; margin-bottom:4px !important; }
-    .scrollwrap{ overflow:visible; padding:6px 0 0; }
-    .bracket{ min-width:0; width:100%; gap:8px; grid-template-columns:repeat(5,1fr); }
-    .col-head{ font-size:10px; color:#a07800; }
-    .round{ grid-template-rows:repeat(4, minmax(60px,1fr)); }
-    .match{ box-shadow:none; border:1px solid #ccc; border-radius:3px; }
-    .meta{ display:none; }
-    .teambtn{ font-size:10px; padding:4px 5px; color:#111; }
-    .trophy-card{ padding:8px 6px; box-shadow:none; }
+    @page{ size: letter landscape; margin: 0.35in; }
+    html, body{ background:#fff !important; background-image:none !important; color:#111; padding:0; margin:0; }
+    body > *:not(#printArea){ display:none !important; }
+    #printArea{ display:block; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .print-page{ break-after:page; page-break-after:always; }
+    .print-page:last-child{ break-after:auto; page-break-after:auto; }
+    .pp-head{ display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #111; padding-bottom:5px; margin-bottom:8px; }
+    .pp-title{ font-family:'Anton',sans-serif; font-size:20px; text-transform:uppercase; letter-spacing:.02em; }
+    .pp-who{ font-family:'Oswald',sans-serif; font-size:15px; text-align:right; line-height:1.25; }
+    .pp-who b{ font-size:17px; }
+    .pp-meta{ display:flex; gap:18px; flex-wrap:wrap; font-size:11px; margin:0 0 6px; }
+    .pp-key{ font-size:10.5px; margin-top:6px; border-top:1px solid #999; padding-top:4px; display:flex; gap:14px; flex-wrap:wrap; }
+    #printArea .bracket{ display:grid; min-width:0; width:100%; max-width:none; gap:8px; grid-template-columns:1.15fr 1fr 1fr 1fr .9fr; margin:0; }
+    #printArea .col-head{ font-size:9.5px; color:#111; border-bottom:1px solid #111; padding-bottom:3px; margin-bottom:3px; }
+    #printArea .col-head small{ color:#444; font-size:8px; }
+    #printArea .round{ display:grid; grid-template-rows:repeat(4, minmax(78px,1fr)); }
+    #printArea .match{ box-shadow:none; border:1.2px solid #555; border-radius:4px; background:#fff; color:#111; }
+    #printArea .round:not(:first-child) .match::before{ background:#555; }
+    #printArea .teambtn{ font-size:10.5px; padding:4px 6px; color:#111; background:#fff; border-top:1px solid #ccc; min-height:0; }
+    #printArea .teambtn:first-of-type{ border-top:none; }
+    #printArea .teambtn .seed{ background:#eee; color:#111; border:1px solid #999; }
+    #printArea .bye{ background:#fff; color:#111; border:1px solid #111; }
+    #printArea .teambtn.picked{ background:#e8e8e8; color:#111; font-weight:800; }
+    #printArea .teambtn.picked::after{ content:"●"; }
+    #printArea .teambtn.correct.picked{ background:#dff0e3; color:#111; }
+    #printArea .teambtn.correct.picked::after{ content:"✓"; font-size:12px; }
+    #printArea .teambtn.wrong.picked{ background:#f7e1dc; color:#111; text-decoration:line-through; }
+    #printArea .teambtn.wrong.picked::after{ content:"✗"; font-size:12px; }
+    #printArea .trophy-card{ background:#fff; color:#111; border:2px solid #111; box-shadow:none; padding:10px 6px; }
+    #printArea .trophy-card .blank{ font-size:16px; }
   }
 </style>
 </head>
@@ -357,6 +388,7 @@
       </div>
       <div id="lbLive" style="display:none;">
         <div class="adminnote" id="lbAdminNote" style="display:none;">Admin preview: everyone else sees this once entries lock.</div>
+        <div class="potline" id="potLine" hidden></div>
         <table class="lb" id="lbTable">
           <thead><tr><th>#</th><th>Name</th><th class="lb-bn">Bracket</th><th>Champion Pick</th><th>Pts</th><th>Max</th></tr></thead>
           <tbody></tbody>
@@ -389,6 +421,7 @@
 <div id="lbDetailWrap" class="secwrap" style="display:none;">
   <div class="adminbar" style="padding:0 16px;">
     <div><strong id="lbDetailName"></strong> <span class="small" id="lbDetailMeta"></span></div>
+    <div class="printbox"><button class="btn btn-ghost btn-sm" id="btnPrintLb">Download / Print PDF</button><span class="small printhint">Choose Save as PDF in the print window.</span></div>
     <button class="btn btn-ghost" id="btnCloseLbDetail">Close</button>
   </div>
   <div class="scrollwrap"><div class="bracket" id="bracketLbDetail"></div></div>
@@ -396,9 +429,6 @@
 
 <!-- ============ MY BRACKET ============ -->
 <section id="mybracket" class="secwrap">
-  <div class="no-screen print-only" style="display:none; text-align:center; margin-bottom:6px;">
-    <span id="printWho" style="font-family:'Oswald',sans-serif; font-size:12px;"></span>
-  </div>
   <div class="sechead">
     <h2 class="sec-title">Make your <span>picks</span></h2>
     <div class="small">Up to 5 brackets per Venmo handle. Edit any of them until entries lock.</div>
@@ -417,9 +447,11 @@
     <button class="btn btn-ghost" id="btnLoad">Find My Brackets</button>
     <button class="btn btn-ghost" id="btnNew">+ New Bracket</button>
     <button class="btn btn-ghost" id="btnReset">Reset Picks</button>
-    <button class="btn btn-ghost" id="btnPrint">Print Bracket</button>
+    <button class="btn btn-ghost" id="btnPrint">Download / Print PDF</button>
+    <button class="btn btn-ghost" id="btnPrintAll" hidden>Print all my brackets</button>
     <span class="progress" id="progressText"></span>
   </div>
+  <div class="small printhint" style="text-align:center; margin-top:6px;">Download / Print PDF: choose Save as PDF in the print window.</div>
   <div class="actionbar" id="myList" style="margin-top:8px;"></div>
   <div class="msg" id="saveMsg"></div>
   <div class="small pickhint" style="text-align:center; margin-top:8px; padding:0 16px;">Pick every game from the first round through the national championship. Seeds 1–4 have a first-round bye. The bracket is fixed — no re-seeding.</div>
@@ -526,10 +558,23 @@
     </div>
 
     <div class="panelwrap">
-      <h3 class="sec">3 · Payments to collect</h3>
+      <h3 class="sec">3 · Payments</h3>
+      <div class="paystats" id="payStats">
+        <div><b id="psEntered">—</b><small>Brackets entered</small></div>
+        <div><b id="psPaid">—</b><small>Paid</small></div>
+        <div><b id="psPot">—</b><small>Pot collected</small></div>
+        <div><b id="psOwed">—</b><small>Still owed</small></div>
+      </div>
+      <div class="setrow" style="margin:10px 0 4px;">
+        <div class="chips" role="group" aria-label="Filter payments">
+          <button class="chip on" data-payf="all">All</button><button class="chip" data-payf="paid">Paid</button><button class="chip" data-payf="unpaid">Unpaid</button>
+        </div>
+        <input id="paySearch" type="search" placeholder="Search person or bracket" aria-label="Search person or bracket" style="max-width:260px;">
+      </div>
+      <label class="small chk"><input type="checkbox" id="chkShowPot" checked> Show the pot (one number) on the leaderboard to members</label>
       <div class="small" id="payStatus">Loads with submissions below.</div>
-      <div class="tablewrap"><table class="log" id="payTable">
-        <thead><tr><th>Venmo</th><th>Name</th><th>Brackets</th><th>Owed</th></tr></thead>
+      <div class="tablewrap"><table class="log paytable" id="payTable">
+        <thead><tr><th>Name</th><th>Bracket</th><th>Venmo</th><th>Paid</th></tr></thead>
         <tbody></tbody>
       </table></div>
     </div>
@@ -554,6 +599,9 @@
     </div>
   </div>
 </section>
+
+<!-- Filled only when printing: one .print-page per bracket. -->
+<div id="printArea" aria-hidden="true"></div>
 
 <script src="/boot.js"></script>
 
