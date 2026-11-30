@@ -475,7 +475,7 @@ function renderRules(){
       '<li>Up to ' + MAX_BRACKETS + ' brackets per person.</li>' +
       '<li>Entries lock at the deadline (the first kickoff). After lock, everyone’s picks are revealed and the leaderboard goes live.</li>' +
     '</ul><h3 class="sec">Tiebreaker</h3>' +
-    '<p>Enter your guess for the total combined points scored in the national championship game. If brackets are tied on points, the guess closest to the actual total wins, whether it was over or under. If they are still tied, the bracket that was last saved earlier ranks higher.</p></div>' +
+    '<p>Enter your guess for the total combined points scored in the national championship game. If brackets are tied on points, the closest guess <b>without going over</b> wins, like on The Price Is Right: any guess at or under the actual total beats every guess over it (if all the tied guesses went over, the closest one wins). If it’s still a tie, those brackets share the prize.</p></div>' +
     '<div><h3 class="sec">Points</h3><table class="pts" id="ptsTable"><thead><tr><th>Round</th><th class="n">Points per correct pick</th><th class="n">Games</th><th class="n">Round total</th></tr></thead><tbody>' +
       rows.map(r => '<tr><td>' + esc(r.label) + '</td><td class="n">' + r.pts + '</td><td class="n">' + r.games + '</td><td class="n">' + r.total + '</td></tr>').join('') +
       '<tr class="total"><td>Perfect bracket</td><td class="n"></td><td class="n">' + TOTAL_MATCHES + '</td><td class="n">' + perfect + '</td></tr>' +
@@ -754,15 +754,26 @@ function scoreEntry(picks, official){
   MATCHES.forEach(m => { if(!official[m.id] && picks[m.id] && !dead.has(picks[m.id])) max += m.pts; });
   return {points:points, max:max};
 }
+/* Tiebreaker, "Price Is Right" style: among brackets tied on points, the title-game guess closest to the
+   actual total WITHOUT GOING OVER wins. Any guess at or under the total beats every guess over it; if all
+   the tied guesses went over, the closest one still ranks first. Brackets still tied after that share the
+   place (same rank, shown as "T2") and split the prize. Before the title-game total is entered, brackets
+   tied on points simply share the place. */
+function tiebreakKey(x, total){
+  if(total == null) return [0, 0];
+  if(x.tiebreak == null || x.tiebreak === '') return [2, 0];          // no guess: after every guess
+  const diff = total - Number(x.tiebreak);
+  return diff >= 0 ? [0, diff] : [1, -diff];                          // [0] at/under the total, [1] over it
+}
 function rankEntries(entries, officialTotal){
-  entries.sort((x,y) => {
-    if(y.points !== x.points) return y.points - x.points;
-    if(officialTotal != null && x.tiebreak != null && y.tiebreak != null){
-      const dx = Math.abs(x.tiebreak - officialTotal), dy = Math.abs(y.tiebreak - officialTotal);
-      if(dx !== dy) return dx - dy;
-    }
-    return (x.ts||0) - (y.ts||0);
+  entries.forEach(e => { e._tb = tiebreakKey(e, officialTotal); });
+  entries.sort((x,y) => (y.points - x.points) || (x._tb[0] - y._tb[0]) || (x._tb[1] - y._tb[1]) ||
+    String(x.name || '').localeCompare(String(y.name || '')));      // display order only; ties still share the rank
+  entries.forEach((e, i) => {
+    const p = entries[i - 1];
+    e.rank = (p && p.points === e.points && p._tb[0] === e._tb[0] && p._tb[1] === e._tb[1]) ? p.rank : i + 1;
   });
+  entries.forEach((e, i) => { e.tied = (entries[i - 1] && entries[i - 1].rank === e.rank) || (entries[i + 1] && entries[i + 1].rank === e.rank); delete e._tb; });
   return entries;
 }
 
@@ -855,7 +866,8 @@ function renderLeaderboard(){
   const pages = (lbMeta && lbMeta.pages) || 1;
   const rows = [];
   for(let i = 0; i < pages; i++) rows.push(...(lbPages[lbPageId(i)] || []));
-  lbEntries = rows.map(r => ({id:r.id, name:r.name, bracketName:r.bracketName, bracket:bracketLabel(r), champion:r.champion || '—', points:r.pts, max:r.max, tiebreak:r.tiebreak}));
+  lbEntries = rows.map((r, i) => ({id:r.id, name:r.name, bracketName:r.bracketName, bracket:bracketLabel(r), champion:r.champion || '—', points:r.pts, max:r.max, tiebreak:r.tiebreak,
+    rank: r.rank != null ? r.rank : i + 1, tied: !!r.tied}));
   const pot = $('potLine');
   const showPot = !!lbMeta && lbMeta.showPot !== false && typeof lbMeta.potPaid === 'number';
   pot.hidden = !showPot;
@@ -867,7 +879,7 @@ function renderLeaderboard(){
   }
   if(!lbEntries.length){ tbody.innerHTML = ''; $('boardStatus').textContent = 'No brackets saved yet.'; renderChat(); return; }
   tbody.innerHTML = lbEntries.map((e,i) =>
-    '<tr data-idx="' + i + '" tabindex="0" aria-label="' + esc(e.name + ', ' + e.bracket + ': view picks') + '"><td>' + (i+1) + '</td>' +
+    '<tr data-idx="' + i + '" tabindex="0" aria-label="' + esc(e.name + ', ' + e.bracket + ': view picks') + '"><td>' + (e.tied ? 'T' : '') + e.rank + '</td>' +
       '<td><span class="lb-name">' + esc(e.name) + '</span><span class="lb-sub">' + esc(e.bracket) + '</span></td>' +
       '<td class="lb-bn">' + esc(e.bracket) + '</td><td>' + esc(e.champion) +
       '</td><td><span class="pill">' + e.points + '</span></td><td>' + e.max + '</td></tr>').join('');
@@ -909,7 +921,7 @@ async function rebuildLeaderboard(){
       tiebreak:x.tiebreak != null ? x.tiebreak : null, ts:tsMs(x.ts) || 0};
   });
   rankEntries(entries, total);
-  const rows = entries.map(e => ({id:e.id, name:e.name, bracketName:e.bracketName, slot:e.slot, champion:e.champion, pts:e.points, max:e.max, tiebreak:e.tiebreak}));
+  const rows = entries.map(e => ({id:e.id, name:e.name, bracketName:e.bracketName, slot:e.slot, champion:e.champion, pts:e.points, max:e.max, tiebreak:e.tiebreak, rank:e.rank, tied:!!e.tied}));
   const pages = Math.max(1, Math.ceil(rows.length / LB_PAGE_ROWS));
   const oldPages = (await getDoc(doc(db, 'leaderboard', 'main'))).data()?.pages || 1;
   const batch = writeBatch(db);
@@ -960,7 +972,7 @@ function syncChatListener(){
 function rankLookup(){   // decorative: exact bracket-name / entrant-name match, only once standings are public
   const map = new Map();
   if(!entriesLocked() || !lbEntries.length) return map;
-  lbEntries.forEach((e, i) => [e.bracketName, e.name].forEach(n => { if(n && !map.has(n)) map.set(n, i+1); }));
+  lbEntries.forEach(e => [e.bracketName, e.name].forEach(n => { if(n && !map.has(n)) map.set(n, e.rank); }));
   return map;
 }
 function setChatOpen(open, sync = true){
