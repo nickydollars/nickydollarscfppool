@@ -10,12 +10,13 @@ service cloud.firestore {
     }
     function cfgPath() { return /databases/$(database)/documents/config/main; }
     function launchPath() { return /databases/$(database)/documents/config/launch; }
+    function settingsPath() { return /databases/$(database)/documents/config/settings; }
     function invitePath() { return /databases/$(database)/documents/secrets/invite; }
+    function memberPath(u) { return /databases/$(database)/documents/members/$(u); }
+    function codePath(c) { return /databases/$(database)/documents/codes/$(c); }
 
-    // Invite-only: a member is a signed-in user who joined with the current invite code (see /members).
-    function isMember() {
-      return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid));
-    }
+    // Invite-only: a member is a signed-in user with a members/{uid} doc.
+    function isMember() { return signedIn() && exists(memberPath(request.auth.uid)); }
     function canPlay() { return isMember() || isAdmin(); }
 
     // No launch time set = launched (so an admin who never sets one is not locked out).
@@ -28,6 +29,16 @@ service cloud.firestore {
     function locked() {
       return exists(cfgPath()) && request.time >= get(cfgPath()).data.deadline;
     }
+
+    // config/settings (admin): memberInviteCap (default 10), memberInvitesPaused, stopInvitesAtDeadline.
+    function settings() { return exists(settingsPath()) ? get(settingsPath()).data : {}; }
+    function inviteCap() { return settings().get('memberInviteCap', 10); }
+    function memberInvitesOpen() {
+      return settings().get('memberInvitesPaused', false) != true
+        && !(settings().get('stopInvitesAtDeadline', false) == true && locked());
+    }
+    function isCode(c) { return c is string && c.matches('^[A-Z0-9]{8,40}$'); }
+
     function isStr(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
     function validBracket() {
       return request.resource.data.keys().hasOnly(['name','bracketName','slot','picks','tiebreak','ts'])
@@ -41,25 +52,81 @@ service cloud.firestore {
             || (request.resource.data.tiebreak is int && request.resource.data.tiebreak >= 0 && request.resource.data.tiebreak <= 400));
     }
 
-    // config/main (field + deadline), config/launch (opensAt), config/rules (house rules text): public read, admin write.
+    // config/main, config/launch, config/rules, config/settings: public read, admin write.
     match /config/{doc}   { allow read: if true; allow write: if isAdmin(); }
     match /official/{doc} { allow read: if true; allow write: if isAdmin(); }
 
-    // secrets/invite { code }: only the admin can see or change it. Rules may still get() it.
+    // secrets/invite { code }: the organizer's master code. Only the admin can see or change it.
     match /secrets/{doc}  { allow read, write: if isAdmin(); }
 
-    // members/{uid}: created by the user themself, only with the current invite code. Never edited.
+    // members/{uid} { code, invitedBy, ts, codesMade? }: created by the user themself. Two ways in:
+    //  - the master code (secrets/invite) with invitedBy == "admin";
+    //  - a member's single-use code (codes/{code}) with invitedBy == that member, in the SAME batch that
+    //    marks the code used by this user. A code that already has usedBy can never be redeemed again.
     match /members/{uid} {
       allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
       allow list: if isAdmin();
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['code','ts'])
-        && request.resource.data.code is string
-        && exists(invitePath())
-        && request.resource.data.code == get(invitePath()).data.code
-        && request.resource.data.ts == request.time;
-      allow update: if false;
+        && request.resource.data.keys().hasOnly(['code','invitedBy','ts'])
+        && isCode(request.resource.data.code)
+        && request.resource.data.ts == request.time
+        && (
+          // master code; a doc without invitedBy is the pre-#6 page's shape (kept so a deploy can't lock anyone out)
+          ((!('invitedBy' in request.resource.data) || request.resource.data.invitedBy == 'admin')
+            && exists(invitePath())
+            && request.resource.data.code == get(invitePath()).data.code)
+          ||
+          (('invitedBy' in request.resource.data)
+            && request.resource.data.invitedBy is string
+            && request.resource.data.invitedBy != 'admin'
+            && request.resource.data.invitedBy != uid
+            && memberInvitesOpen()
+            && exists(memberPath(request.resource.data.invitedBy))
+            && exists(codePath(request.resource.data.code))
+            && get(codePath(request.resource.data.code)).data.owner == request.resource.data.invitedBy
+            && !('usedBy' in get(codePath(request.resource.data.code)).data)
+            && getAfter(codePath(request.resource.data.code)).data.get('usedBy', '') == uid)
+        );
+      // The only change a member may make to their own doc: count one more invite code
+      // (done in the same batch as creating that code, see /codes).
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['codesMade'])
+        && request.resource.data.codesMade == resource.data.get('codesMade', 0) + 1
+        && request.resource.data.codesMade <= inviteCap()
+        && memberInvitesOpen();
       allow delete: if isAdmin();
+    }
+
+    // codes/{code} { owner, n, ts, usedBy?, usedAt? }: single-use invite codes made by members.
+    // Only the owner and the admin can read them. The joiner's rules check them with get()/getAfter().
+    match /codes/{code} {
+      allow get, list: if isAdmin() || (signedIn() && resource.data.owner == request.auth.uid);
+      allow create: if isMember() && memberInvitesOpen()
+        && isCode(code)
+        && request.resource.data.keys().hasOnly(['owner','n','ts'])
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.n is int
+        && request.resource.data.n == get(memberPath(request.auth.uid)).data.get('codesMade', 0) + 1
+        && request.resource.data.n <= inviteCap()
+        && getAfter(memberPath(request.auth.uid)).data.get('codesMade', 0) == request.resource.data.n
+        && request.resource.data.ts == request.time;
+      allow update: if signedIn() && resource.data.owner != request.auth.uid
+        && !('usedBy' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy','usedAt'])
+        && request.resource.data.usedBy == request.auth.uid
+        && request.resource.data.usedAt == request.time
+        && memberInvitesOpen()
+        && !exists(memberPath(request.auth.uid))
+        && existsAfter(memberPath(request.auth.uid))
+        && getAfter(memberPath(request.auth.uid)).data.invitedBy == resource.data.owner
+        && getAfter(memberPath(request.auth.uid)).data.code == code;
+      allow delete: if isAdmin();
+    }
+
+    // leaderboard/{main,p2,...}: standings computed in the admin's browser. Members read after lock; admin always.
+    match /leaderboard/{page} {
+      allow read: if isAdmin() || (locked() && isMember());
+      allow write: if isAdmin();
     }
 
     match /brackets/{id} {

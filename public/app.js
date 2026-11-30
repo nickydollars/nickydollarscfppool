@@ -13,7 +13,7 @@ const DEFAULT_OPENS_AT = '2026-12-06T12:00:00-05:00'; // countdown target until 
 const PTS = { R1:1, QF:2, SF:4, F:8 };         // points per correct game, by round
 const MAX_BRACKETS = 5;                        // brackets one Venmo account may enter (rules allow slot 1-5)
 const ENTRY_FEE = 20;                          // $ per bracket — only shown in the Admin payments table, never on public pages
-const CHAT_LIMIT = 25, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;
+const CHAT_LIMIT = 10, CHAT_LIMIT_ADMIN = 50, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;   // members see the newest 10; the admin 50 (moderation)
 
 /* Firebase web config — public by design; security comes from firestore.rules. */
 const firebaseConfig = {
@@ -289,14 +289,19 @@ function afterConfigSnapshot(){
    Invite-only membership. ?k=CODE is remembered, removed from the address
    bar, and used once to create members/{uid}. The rules check the code.
    ===================================================================== */
-const INVITE_KEY = 'cfp:invite';
+const INVITE_KEY = 'cfp:invite', INVITER_KEY = 'cfp:inviteBy';
 let memberState = 'none';   // 'none' | 'checking' | 'member' | 'bad' | 'error'
+let memberDoc = null;       // this user's own members/{uid} data (for codesMade)
+let badInviteKind = '';     // 'master' | 'member' — which kind of link was refused
 (function captureInviteFromUrl(){
   const url = new URL(location.href);
-  const k = url.searchParams.get('k');
+  const k = url.searchParams.get('k'), by = url.searchParams.get('by');
   if(k == null) return;
-  if(k.trim()) lsSet(INVITE_KEY, k.trim().slice(0, 40));
-  const rest = location.search.slice(1).split('&').filter(p => p && !/^k(=|$)/.test(p));   // drop only k=…, keep the rest as typed
+  if(k.trim()){
+    lsSet(INVITE_KEY, k.trim().toUpperCase().slice(0, 40));
+    if(by && by.trim()) lsSet(INVITER_KEY, by.trim().slice(0, 128)); else lsDel(INVITER_KEY);   // ?by= marks a member's single-use code
+  }
+  const rest = location.search.slice(1).split('&').filter(p => p && !/^(k|by)(=|$)/.test(p));   // drop only k=/by=, keep the rest as typed
   history.replaceState(null, '', location.pathname + (rest.length ? '?' + rest.join('&') : '') + location.hash);
 })();
 function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
@@ -315,15 +320,29 @@ async function checkMembership(u){
     return;
   }
   set('checking');
+  const by = lsGet(INVITER_KEY);
   try{
     const mine = await getDoc(doc(db, 'members', u.uid));
-    if(mine.exists()) return set('member');
+    if(mine.exists()){ memberDoc = mine.data(); return set('member'); }
     if(!code) return set('none');
-    await setDoc(doc(db, 'members', u.uid), {code:code, ts:serverTimestamp()});
+    if(by){
+      // A member's single-use code: join and mark the code used in ONE batch (the rules require both).
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'members', u.uid), {code:code, invitedBy:by, ts:serverTimestamp()});
+      batch.update(doc(db, 'codes', code), {usedBy:u.uid, usedAt:serverTimestamp()});
+      await batch.commit();
+      memberDoc = {code:code, invitedBy:by};
+    } else {
+      await setDoc(doc(db, 'members', u.uid), {code:code, invitedBy:'admin', ts:serverTimestamp()});
+      memberDoc = {code:code, invitedBy:'admin'};
+    }
     set('member');
   }catch(e){
     console.error('membership', e);
-    if(e.code === 'permission-denied'){ lsDel(INVITE_KEY); set('bad'); } else set('error');
+    if(e.code === 'permission-denied' || e.code === 'not-found'){
+      badInviteKind = by ? 'member' : 'master';
+      lsDel(INVITE_KEY); lsDel(INVITER_KEY); set('bad');
+    } else set('error');
   }
 }
 
@@ -347,11 +366,12 @@ function onStateChange(){
   document.body.dataset.view = v; document.body.dataset.phase = p;
   if(v === 'site' && !mounted) mountLive();
   if(v !== 'site' && mounted) unmountLive();
-  renderNav(); renderLanding(); updateBanner(); renderAdminPreview();
+  renderNav(); renderLanding(); updateBanner(); renderAdminPreview(); renderInvitePanel();
   if(mounted){
     renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
     updateProgress();
     renderLbPanel();
+    syncChatListener();
     renderChat();
   }
   lastPhase = p;
@@ -413,6 +433,7 @@ function renderLanding(){
   }
   let note = '', warn = false;
   if(memberState === 'error'){ note = 'Could not check your invite. Check your connection and refresh the page.'; warn = true; }
+  else if(memberState === 'bad' && badInviteKind === 'member'){ note = 'This invite code was already used or is no longer valid. This pool is invite-only: ask the person who invited you for a new link.'; warn = true; }
   else if(memberState === 'bad' || ((p === 'live' || p === 'locked') && memberState === 'none')){ note = 'This pool is invite-only. Use the link you were texted.'; warn = memberState === 'bad'; }
   else if(memberState === 'member'){ note = 'You’re on the invite list. Entries open when the field is announced.'; }
   else if(memberState !== 'checking'){ note = 'Invite-only. Entries open when the field is announced.'; }
@@ -478,8 +499,8 @@ function unmountLive(){
   if(paneIO){ paneIO.disconnect(); paneIO = null; }
   ['leaderboard','trashtalk','mybracket'].forEach(id => { const el = $(id); if(el) navIO.unobserve(el); onScreen.delete(id); });
   $('liveMount').innerHTML = '';
-  mounted = false; lbInView = false; chatInView = false;
-  chatDocs = null; chatFirstPaint = true; lbBracketDocs = null; lbEntries = [];
+  mounted = false; lbInView = false; chatOpen = false;
+  chatDocs = null; chatFirstPaint = true; lbMeta = null; lbPages = {}; lbEntries = [];
   bracketPickEl = chatList = chatAuthorEl = chatTextEl = null;
 }
 
@@ -526,6 +547,8 @@ function wireLive(){
 
   // Trash Talk
   chatList = $('chatList'); chatAuthorEl = $('chatAuthor'); chatTextEl = $('chatText');
+  chatList.addEventListener('click', e => { if(e.target.closest('#btnShowChat')) setChatOpen(true); });
+  $('btnHideChat').onclick = () => setChatOpen(false);
   chatList.addEventListener('click', async e => {
     const btn = e.target.closest('.cm-del');
     if(!btn || !isAdmin) return;
@@ -549,9 +572,10 @@ function wireLive(){
   // Listeners attach only while their panel is on screen and the tab is visible
   paneIO = new IntersectionObserver(entries => entries.forEach(en => {
     if(en.target.id === 'leaderboard'){ lbInView = en.isIntersecting; syncLeaderboardListener(); }
-    else { chatInView = en.isIntersecting; syncChatListener(); }
+    // Trash Talk is not tied to scrolling: it loads only after a tap on "Show Trash Talk" (see chatOpen).
   }));
-  paneIO.observe($('leaderboard')); paneIO.observe($('trashtalk'));
+  paneIO.observe($('leaderboard'));
+  if(isAdmin) setChatOpen(true);
   ['leaderboard','trashtalk','mybracket'].forEach(id => navIO.observe($(id)));
 }
 
@@ -696,21 +720,33 @@ function rankEntries(entries, officialTotal){
 }
 
 /* =====================================================================
-   LEADERBOARD — real-time listener, only after lock (or for the admin),
-   only while the panel is on screen and the page is visible.
-   After lock, brackets can't change, so members keep a 24-hour local copy
-   and only fetch brackets newer than it (keeps us inside the free quota).
+   LEADERBOARD — reads ONE summary doc (leaderboard/main, plus p2, p3… for
+   pools over 1000 brackets) that the admin's browser writes. Live via
+   onSnapshot, only after lock (or for the admin), only while the panel is
+   on screen and the page is visible. A full bracket is fetched by id only
+   when a row is clicked, and kept for 24 h (brackets can't change after lock).
    ===================================================================== */
-let lbEntries = [], lbOfficial = {}, lbOfficialTotal = null, lbBracketDocs = null;
-let lbUnsubs = [], lbInView = false;
-const LB_CACHE_TTL = 24 * 3600e3;
+const LB_PAGE_ROWS = 1000;
+const BRACKET_CACHE_TTL = 24 * 3600e3;
+let lbEntries = [], lbOfficial = {}, lbOfficialTotal = null;
+let lbPages = {}, lbMeta = null;          // page id -> rows; meta from leaderboard/main
+let lbUnsubs = [], lbPageUnsubs = {}, lbInView = false;
 function canListBrackets(){ return isAdmin || entriesLocked(); }
-function lbCacheKey(){ return 'cfp:lb:' + (USE_EMULATOR ? 'emu:' : '') + deadlineMs; }
-function readLbCache(){
-  try{ const c = JSON.parse(lsGet(lbCacheKey()) || 'null'); if(c && c.docs && Date.now() - c.savedAt < LB_CACHE_TTL) return c; }catch(e){}
-  return null;
-}
+function lbPageId(i){ return i === 0 ? 'main' : 'p' + (i + 1); }
 function slimBracket(d){ const x = d.data(); return {name:x.name, bracketName:x.bracketName, slot:x.slot, picks:x.picks || {}, tiebreak:x.tiebreak, ts:tsMs(x.ts)}; }
+
+async function fetchBracket(id){   // one read, cached for 24 h once entries are locked
+  const key = 'cfp:b:' + (USE_EMULATOR ? 'emu:' : '') + id;
+  const cacheable = entriesLocked();
+  if(cacheable){
+    try{ const c = JSON.parse(lsGet(key) || 'null'); if(c && Date.now() - c.at < BRACKET_CACHE_TTL) return c.d; }catch(e){}
+  }
+  const snap = await getDoc(doc(db, 'brackets', id));
+  if(!snap.exists()) return null;
+  const d = slimBracket(snap);
+  if(cacheable) lsSet(key, JSON.stringify({at:Date.now(), d:d}));
+  return d;
+}
 
 function renderLbPanel(){
   if(!mounted) return;
@@ -739,76 +775,119 @@ function syncLeaderboardListener(){
   if(want && !lbUnsubs.length){
     $('boardStatus').textContent = 'Loading…';
     const onErr = e => { console.error('leaderboard listener', e); detachLeaderboard(); if(mounted) $('boardStatus').textContent = 'Could not load the leaderboard: ' + errText(e); };
-    const useCache = entriesLocked() && !isAdmin;
-    const cache = useCache ? readLbCache() : null;
-    const docs = cache ? {...cache.docs} : {};
-    const q = cache ? query(collection(db, 'brackets'), where('ts', '>', Timestamp.fromMillis(cache.maxTs || 0))) : collection(db, 'brackets');
-    lbUnsubs.push(onSnapshot(q, snap => {
-      snap.docChanges().forEach(ch => {
-        if(ch.type === 'removed'){ if(!cache) delete docs[ch.doc.id]; }
-        else docs[ch.doc.id] = slimBracket(ch.doc);
-      });
-      lbBracketDocs = Object.entries(docs).map(([id, d]) => ({id:id, ...d}));
-      if(useCache){
-        const maxTs = lbBracketDocs.reduce((m, d) => Math.max(m, d.ts || 0), cache ? cache.maxTs || 0 : 0);
-        lsSet(lbCacheKey(), JSON.stringify({savedAt: cache ? cache.savedAt : Date.now(), maxTs:maxTs, docs:docs}));
-      }
+    lbUnsubs.push(onSnapshot(doc(db, 'leaderboard', 'main'), snap => {
+      lbMeta = snap.exists() ? snap.data() : null;
+      lbPages = {main: (lbMeta && lbMeta.rows) || []};
+      syncLbPageListeners((lbMeta && lbMeta.pages) || 1, onErr);
       renderLeaderboard();
     }, onErr));
-    lbUnsubs.push(onSnapshot(doc(db, 'official', 'main'), snap => {
+    lbUnsubs.push(onSnapshot(doc(db, 'official', 'main'), snap => {   // only for ✓/✗ marks in the picks view
       const o = snap.exists() ? snap.data() : {};
       lbOfficial = o.picks || {}; lbOfficialTotal = o.finalTotal != null ? o.finalTotal : null;
-      renderLeaderboard();
     }, onErr));
   } else if(!want && lbUnsubs.length){
     detachLeaderboard();
   }
 }
-function detachLeaderboard(){ lbUnsubs.forEach(u => u()); lbUnsubs = []; }
+function syncLbPageListeners(pages, onErr){   // extra pages only exist for pools over 1000 brackets
+  Object.keys(lbPageUnsubs).forEach(id => { const i = parseInt(id.slice(1), 10) - 1; if(i >= pages){ lbPageUnsubs[id](); delete lbPageUnsubs[id]; } });
+  for(let i = 1; i < pages; i++){
+    const id = lbPageId(i);
+    if(lbPageUnsubs[id]) continue;
+    lbPageUnsubs[id] = onSnapshot(doc(db, 'leaderboard', id), snap => { lbPages[id] = snap.exists() ? (snap.data().rows || []) : []; renderLeaderboard(); }, onErr);
+  }
+}
+function detachLeaderboard(){
+  lbUnsubs.forEach(u => u()); lbUnsubs = [];
+  Object.values(lbPageUnsubs).forEach(u => u()); lbPageUnsubs = {};
+}
 
 function renderLeaderboard(){
-  if(!lbBracketDocs || !mounted) return;
+  if(!mounted || !lbPages) return;
   const tbody = document.querySelector('#lbTable tbody');
-  const entries = lbBracketDocs.map(d => {
-    const s = scoreEntry(d.picks || {}, lbOfficial);
-    return {name:d.name, bracketName:d.bracketName, bracket:bracketLabel(d), slot:d.slot, picks:d.picks || {}, tiebreak:d.tiebreak, ts:tsMs(d.ts), points:s.points, max:s.max};
-  });
-  rankEntries(entries, lbOfficialTotal);
-  lbEntries = entries;
-  if(!entries.length){ tbody.innerHTML = ''; $('boardStatus').textContent = 'No brackets saved yet.'; renderChat(); return; }
-  tbody.innerHTML = entries.map((e,i) => {
-    const champ = e.picks.final ? teamOf(e.picks.final).name : '—';
-    return '<tr data-idx="' + i + '" tabindex="0" aria-label="' + esc(e.name + ', ' + e.bracket + ': view picks') + '"><td>' + (i+1) + '</td>' +
+  const pages = (lbMeta && lbMeta.pages) || 1;
+  const rows = [];
+  for(let i = 0; i < pages; i++) rows.push(...(lbPages[lbPageId(i)] || []));
+  lbEntries = rows.map(r => ({id:r.id, name:r.name, bracketName:r.bracketName, bracket:bracketLabel(r), champion:r.champion || '—', points:r.pts, max:r.max, tiebreak:r.tiebreak}));
+  if(!lbMeta){
+    tbody.innerHTML = '';
+    $('boardStatus').textContent = isAdmin ? 'No standings yet. Use "Rebuild leaderboard" in Admin.' : 'Standings will appear here shortly.';
+    renderChat(); return;
+  }
+  if(!lbEntries.length){ tbody.innerHTML = ''; $('boardStatus').textContent = 'No brackets saved yet.'; renderChat(); return; }
+  tbody.innerHTML = lbEntries.map((e,i) =>
+    '<tr data-idx="' + i + '" tabindex="0" aria-label="' + esc(e.name + ', ' + e.bracket + ': view picks') + '"><td>' + (i+1) + '</td>' +
       '<td><span class="lb-name">' + esc(e.name) + '</span><span class="lb-sub">' + esc(e.bracket) + '</span></td>' +
-      '<td class="lb-bn">' + esc(e.bracket) + '</td><td>' + esc(champ) +
-      '</td><td><span class="pill">' + e.points + '</span></td><td>' + e.max + '</td></tr>';
-  }).join('');
+      '<td class="lb-bn">' + esc(e.bracket) + '</td><td>' + esc(e.champion) +
+      '</td><td><span class="pill">' + e.points + '</span></td><td>' + e.max + '</td></tr>').join('');
   tbody.querySelectorAll('tr').forEach(tr => {
     tr.onkeydown = e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); tr.onclick(); } };
-    tr.onclick = function(){
+    tr.onclick = async function(){
       const entry = lbEntries[parseInt(tr.dataset.idx, 10)];
       $('lbDetailName').textContent = entry.name + ' - ' + entry.bracket;
-      $('lbDetailMeta').textContent = 'Tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—');
+      $('lbDetailMeta').textContent = 'Tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—') + ' · loading picks…';
       $('lbDetailWrap').style.display = 'block';
-      renderBracket($('bracketLbDetail'), entry.picks, {editable:false, official:lbOfficial});
+      $('bracketLbDetail').innerHTML = '';
       $('lbDetailWrap').scrollIntoView({behavior:'smooth'});
+      let d = null;
+      try{ d = await fetchBracket(entry.id); }catch(err){ console.error(err); }
+      if(!mounted) return;
+      $('lbDetailMeta').textContent = 'Tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—') + (d ? '' : ' · could not load these picks');
+      if(d) renderBracket($('bracketLbDetail'), d.picks, {editable:false, official:lbOfficial});
     };
   });
-  $('boardStatus').textContent = entries.length + ' bracket' + (entries.length===1?'':'s') + ' · ' + Object.keys(lbOfficial).length + ' of ' + TOTAL_MATCHES + ' final · live';
+  const finals = lbMeta.finals != null ? lbMeta.finals : '?';
+  $('boardStatus').textContent = lbEntries.length + ' bracket' + (lbEntries.length===1?'':'s') + ' · ' + finals + ' of ' + TOTAL_MATCHES + ' final' +
+    (lbMeta.updatedAt ? ' · updated ' + new Date(tsMs(lbMeta.updatedAt)).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '');
   renderChat();   // refresh ranks next to chat names
 }
 
+/* Admin only: read every bracket once, score with the same code as always, write the summary pages. */
+async function rebuildLeaderboard(){
+  const [bSnap, oSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDoc(doc(db, 'official', 'main'))]);
+  const off = oSnap.exists() ? oSnap.data() : {};
+  const picks = off.picks || {}, total = off.finalTotal != null ? off.finalTotal : null;
+  const entries = bSnap.docs.map(d => {
+    const x = d.data(), sc = scoreEntry(x.picks || {}, picks);
+    return {id:d.id, name:x.name || '', bracketName:x.bracketName || '', slot:x.slot || 1,
+      champion:(x.picks && x.picks.final) ? teamOf(x.picks.final).name : '', points:sc.points, max:sc.max,
+      tiebreak:x.tiebreak != null ? x.tiebreak : null, ts:tsMs(x.ts) || 0};
+  });
+  rankEntries(entries, total);
+  const rows = entries.map(e => ({id:e.id, name:e.name, bracketName:e.bracketName, slot:e.slot, champion:e.champion, pts:e.points, max:e.max, tiebreak:e.tiebreak}));
+  const pages = Math.max(1, Math.ceil(rows.length / LB_PAGE_ROWS));
+  const oldPages = (await getDoc(doc(db, 'leaderboard', 'main'))).data()?.pages || 1;
+  const batch = writeBatch(db);
+  for(let i = 0; i < pages; i++){
+    const chunk = rows.slice(i * LB_PAGE_ROWS, (i + 1) * LB_PAGE_ROWS);
+    batch.set(doc(db, 'leaderboard', lbPageId(i)), i === 0
+      ? {updatedAt:serverTimestamp(), pages:pages, count:rows.length, finals:Object.keys(picks).length, rows:chunk}
+      : {updatedAt:serverTimestamp(), rows:chunk});
+  }
+  for(let i = pages; i < oldPages; i++) batch.delete(doc(db, 'leaderboard', lbPageId(i)));
+  await batch.commit();
+  return rows.length;
+}
+async function rebuildWithMessage(){
+  const el = $('lbBuildMsg');
+  el.style.color = ''; el.textContent = 'Rebuilding leaderboard…';
+  try{ const n = await rebuildLeaderboard(); el.style.color = '#7ee0a8'; el.textContent = 'Leaderboard rebuilt from ' + n + ' bracket' + (n === 1 ? '' : 's') + ' at ' + new Date().toLocaleTimeString() + '.'; }
+  catch(e){ console.error(e); el.style.color = '#ff9b8a'; el.textContent = 'Leaderboard rebuild failed: ' + errText(e); }
+}
+
 /* =====================================================================
-   TRASH TALK — newest CHAT_LIMIT (25) messages, live only while the panel is on screen
+   TRASH TALK — loads only after a tap on "Show Trash Talk" (the admin's opens by itself),
+   then stays live only while it is open and the page is visible. Members get the newest 10.
    ===================================================================== */
-let chatDocs = null, chatUnsub = null, chatInView = false, lastSentAt = 0, chatFirstPaint = true;
+let chatDocs = null, chatUnsub = null, chatOpen = false, lastSentAt = 0, chatFirstPaint = true;
 const AUTHOR_KEY = 'cfp:chatAuthor';
 
 function syncChatListener(){
-  const want = mounted && chatInView && !document.hidden;
+  if(mounted && isAdmin && !chatOpen) setChatOpen(true, false);   // the admin keeps the full chat open
+  const want = mounted && chatOpen && !document.hidden;
   if(want && !chatUnsub){
     $('chatStatus').textContent = ''; $('chatErr').textContent = '';
-    chatUnsub = onSnapshot(query(collection(db, 'chat'), orderBy('ts', 'desc'), limit(CHAT_LIMIT)), snap => {
+    chatUnsub = onSnapshot(query(collection(db, 'chat'), orderBy('ts', 'desc'), limit(isAdmin ? CHAT_LIMIT_ADMIN : CHAT_LIMIT)), snap => {
       chatDocs = snap.docs.map(d => ({id:d.id, ...d.data({serverTimestamps:'estimate'})})).reverse();
       renderChat();
     }, e => {
@@ -828,8 +907,24 @@ function rankLookup(){   // decorative: exact bracket-name / entrant-name match,
   lbEntries.forEach((e, i) => [e.bracketName, e.name].forEach(n => { if(n && !map.has(n)) map.set(n, i+1); }));
   return map;
 }
+function setChatOpen(open, sync = true){
+  chatOpen = open;
+  if(mounted){
+    $('chatCompose').hidden = !open;
+    $('trashtalk').classList.toggle('chat-closed', !open);
+    $('btnHideChat').hidden = !open || isAdmin;
+    if(!open){
+      chatDocs = null; chatFirstPaint = true;
+      chatList.innerHTML = '<div class="chat-empty" id="chatGate"><button class="btn btn-primary" id="btnShowChat">Show Trash Talk</button>' +
+        '<div class="small" style="margin-top:8px;">Loads the latest messages and keeps them live while it’s open.</div></div>';
+    } else if(!chatDocs){
+      chatList.innerHTML = '<div class="chat-empty">Loading the trash talk…</div>';
+    }
+  }
+  if(sync) syncChatListener();
+}
 function renderChat(){
-  if(!chatDocs || !mounted) return;
+  if(!chatDocs || !mounted || !chatOpen) return;
   const atBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 60;
   if(!chatDocs.length){
     chatList.innerHTML = '<div class="chat-empty">No trash talk yet. Say something.</div>';
@@ -918,7 +1013,17 @@ async function loadAdminData(){
   $('inpDeadline').value = isoET(deadlineMs);
   $('inpOpensAt').value = isoET(opensAtMs);
   $('inpHouseRules').value = houseRulesText; updateHouseCount();
-  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount();
+  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount(); loadSettings(); loadMembers();
+  autoRebuildIfStale();
+}
+/* After lock, make sure the standings exist and were built after the deadline (brackets can't change after that). */
+async function autoRebuildIfStale(){
+  if(!entriesLocked()) return;
+  try{
+    const m = await getDoc(doc(db, 'leaderboard', 'main'));
+    const built = m.exists() && m.data().updatedAt ? tsMs(m.data().updatedAt) : 0;
+    if(built < deadlineMs) await rebuildWithMessage();
+  }catch(e){ console.error('auto rebuild', e); }
 }
 let adminLoaded = false;
 onAuthStateChanged(auth, u => {
@@ -1019,6 +1124,114 @@ $('btnSaveHouse').onclick = async function(){
   setMsg('houseMsg', true, text ? 'Saved. Showing under the rules.' : 'Cleared. House rules hidden.');
 };
 
+/* ---- Member invite settings (config/settings) ---- */
+const DEFAULT_INVITE_CAP = 10;
+async function loadSettings(){
+  try{
+    const s = await getDoc(doc(db, 'config', 'settings'));
+    const d = s.exists() ? s.data() : {};
+    $('inpInviteCap').value = d.memberInviteCap != null ? d.memberInviteCap : DEFAULT_INVITE_CAP;
+    $('chkInvitesPaused').checked = !!d.memberInvitesPaused;
+    $('chkStopAtDeadline').checked = !!d.stopInvitesAtDeadline;
+  }catch(e){ setMsg('settingsMsg', false, 'Could not load: ' + errText(e)); }
+}
+$('btnSaveSettings').onclick = async function(){
+  const cap = Number($('inpInviteCap').value);
+  if(!Number.isInteger(cap) || cap < 0 || cap > 100){ setMsg('settingsMsg', false, 'Codes per member must be a whole number from 0 to 100.'); return; }
+  setMsg('settingsMsg', null, 'Saving...');
+  try{
+    await setDoc(doc(db, 'config', 'settings'), {memberInviteCap:cap, memberInvitesPaused:$('chkInvitesPaused').checked, stopInvitesAtDeadline:$('chkStopAtDeadline').checked});
+  }catch(e){ setMsg('settingsMsg', false, 'Save failed: ' + errText(e)); return; }
+  setMsg('settingsMsg', true, 'Saved.');
+};
+
+/* ---- Members list (admin) ---- */
+const shortId = uid => uid ? '#' + uid.slice(0, 6) : '—';
+async function loadMembers(){
+  const status = $('membersStatus'), tbody = document.querySelector('#membersTable tbody');
+  status.textContent = 'Loading members...';
+  let mSnap, cSnap;
+  try{ [mSnap, cSnap] = await Promise.all([getDocs(collection(db, 'members')), getDocs(collection(db, 'codes'))]); }
+  catch(e){ status.textContent = 'Could not load: ' + errText(e); return; }
+  const used = {};
+  cSnap.docs.forEach(c => { const x = c.data(); if(x.usedBy) used[x.owner] = (used[x.owner] || 0) + 1; });
+  const rows = mSnap.docs.map(d => ({uid:d.id, ...d.data()})).sort((a,b) => (tsMs(a.ts)||0) - (tsMs(b.ts)||0));
+  const invitees = uid => rows.filter(r => r.invitedBy === uid);
+  status.textContent = rows.length + ' member' + (rows.length === 1 ? '' : 's') + '. Members have no names (they join anonymously); each is shown by a short ID.';
+  tbody.innerHTML = rows.map((r,i) =>
+    '<tr><td>' + esc(shortId(r.uid)) + '</td><td>' + (r.invitedBy && r.invitedBy !== 'admin' ? esc(shortId(r.invitedBy)) : 'admin link') + '</td>' +
+    '<td>' + (r.ts ? fmtET(r.ts) : '—') + '</td><td>' + (r.codesMade || 0) + '</td><td>' + (used[r.uid] || 0) + '</td>' +
+    '<td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm danger" data-rm="' + i + '">Remove</button>' +
+    (invitees(r.uid).length ? ' <button class="btn btn-ghost btn-sm danger" data-rmall="' + i + '">Remove + ' + invitees(r.uid).length + ' invited</button>' : '') + '</td></tr>').join('');
+  const remove = async (list, label) => {
+    if(!confirm('Remove ' + label + '? They lose access until they join again with a new invite. Brackets and chat are kept.')) return;
+    try{ const b = writeBatch(db); list.forEach(u => b.delete(doc(db, 'members', u))); await b.commit(); }
+    catch(e){ status.textContent = 'Remove failed: ' + errText(e); return; }
+    loadMembers(); loadMemberCount();
+  };
+  tbody.querySelectorAll('button[data-rm]').forEach(b => b.onclick = () => { const r = rows[+b.dataset.rm]; remove([r.uid], 'member ' + shortId(r.uid)); });
+  tbody.querySelectorAll('button[data-rmall]').forEach(b => b.onclick = () => {
+    const r = rows[+b.dataset.rmall], inv = invitees(r.uid);
+    remove([r.uid, ...inv.map(x => x.uid)], 'member ' + shortId(r.uid) + ' and the ' + inv.length + ' people they invited');
+  });
+}
+$('btnLoadMembers').onclick = loadMembers;
+
+/* ---- Invite a friend (members) ---- */
+function memberInviteLink(code){ return location.origin + '/?k=' + encodeURIComponent(code) + '&by=' + encodeURIComponent(auth.currentUser ? auth.currentUser.uid : ''); }
+function renderInvitePanel(){
+  const show = memberState === 'member' && !isAdmin && !!auth.currentUser;
+  $('invite').hidden = !show;
+}
+let myCodesLoaded = false;
+async function loadMyCodes(){
+  const u = auth.currentUser; if(!u) return;
+  try{
+    const [sSnap, cSnap] = await Promise.all([getDoc(doc(db, 'config', 'settings')), getDocs(query(collection(db, 'codes'), where('owner', '==', u.uid)))]);
+    const st = sSnap.exists() ? sSnap.data() : {};
+    const cap = st.memberInviteCap != null ? st.memberInviteCap : DEFAULT_INVITE_CAP;
+    const paused = !!st.memberInvitesPaused || (!!st.stopInvitesAtDeadline && entriesLocked());
+    const made = (memberDoc && memberDoc.codesMade) || 0;
+    $('invCap').textContent = cap;
+    $('btnMakeCode').disabled = paused || made >= cap;
+    $('invMsg').textContent = paused ? 'Member invites are paused right now.' : (made >= cap ? 'You have used all ' + cap + ' of your codes.' : (cap - made) + ' left.');
+    const codes = cSnap.docs.map(d => ({code:d.id, ...d.data()})).sort((a,b) => (b.n||0) - (a.n||0));
+    $('invList').innerHTML = codes.map(c => '<li><code>' + esc(c.code) + '</code>' +
+      (c.usedBy ? '<span class="st-used">used by a friend' + (c.usedAt ? ' · ' + esc(fmtET(c.usedAt)) : '') + '</span>'
+                : '<span class="st-unused">unused</span><button class="btn btn-ghost btn-sm" data-copy="' + esc(c.code) + '">Copy link</button>') + '</li>').join('');
+    $('invList').querySelectorAll('button[data-copy]').forEach(b => b.onclick = () => copyTo(memberInviteLink(b.dataset.copy), 'invMsg'));
+    myCodesLoaded = true;
+  }catch(e){ console.error(e); $('invMsg').textContent = 'Could not load your codes: ' + errText(e); }
+}
+async function copyTo(text, msgId){
+  try{ await navigator.clipboard.writeText(text); $(msgId).textContent = 'Link copied.'; }
+  catch(e){ $(msgId).textContent = 'Copy this link: ' + text; }
+}
+$('inviteBox').addEventListener('toggle', () => { if($('inviteBox').open) loadMyCodes(); });
+$('btnMakeCode').onclick = async function(){
+  const u = auth.currentUser; if(!u) return;
+  const n = ((memberDoc && memberDoc.codesMade) || 0) + 1;
+  const code = newInviteCode(12);
+  $('btnMakeCode').disabled = true; $('invMsg').textContent = 'Making a code…';
+  try{
+    const b = writeBatch(db);
+    b.update(doc(db, 'members', u.uid), {codesMade:n});
+    b.set(doc(db, 'codes', code), {owner:u.uid, n:n, ts:serverTimestamp()});
+    await b.commit();
+    memberDoc = {...(memberDoc || {}), codesMade:n};
+    $('invNew').hidden = false;
+    $('invNewCode').textContent = code;
+    $('invNewLink').value = memberInviteLink(code);
+  }catch(e){
+    console.error(e);
+    $('invMsg').textContent = e.code === 'permission-denied' ? 'You can’t make another code right now (limit reached or invites paused).' : 'Could not make a code: ' + errText(e);
+    $('btnMakeCode').disabled = false;
+    return;
+  }
+  loadMyCodes();
+};
+$('btnCopyNew').onclick = () => copyTo($('invNewLink').value, 'invMsg');
+
 /* ---- Set the field ---- */
 $('btnSaveField').onclick = async function(){
   const msg = $('fieldMsg');
@@ -1077,9 +1290,12 @@ $('btnSaveResults').onclick = async function(){
   try{
     await setDoc(doc(db, 'official', 'main'), {picks:{...officialPicks}, finalTotal: tb === '' ? null : Number(tb), updatedAt:serverTimestamp()});
   }catch(e){ msg.className = 'msg err'; msg.textContent = 'Save failed: ' + errText(e); return; }
-  msg.className = 'msg ok'; msg.textContent = 'Saved. The leaderboard updates live.';
+  msg.className = 'msg ok'; msg.textContent = 'Saved. Rebuilding the leaderboard…';
   $('lastUpdated').textContent = 'Last updated: ' + new Date().toLocaleString();
+  await rebuildWithMessage();
+  msg.textContent = 'Saved.';
 };
+$('btnRebuildLb').onclick = rebuildWithMessage;
 
 function renderPayments(rows){   // who owes what — one line per Venmo account, however many brackets they entered
   const by = {};
@@ -1128,6 +1344,7 @@ async function loadSubmissions(){
       await batch.commit();
     }catch(e){ status.textContent = 'Delete failed: ' + errText(e); return; }
     loadSubmissions();
+    if(entriesLocked()) rebuildWithMessage();   // keep the public standings in step
   });
 }
 $('btnLoadSubmissions').onclick = loadSubmissions;

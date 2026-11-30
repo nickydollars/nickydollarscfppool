@@ -73,6 +73,14 @@
   .setblock textarea{ width:100%; resize:vertical; }
   .invcode{ font-size:20px; letter-spacing:.12em; color:var(--gold-bright); font-family:ui-monospace, Menlo, monospace; }
   .memcount{ font-family:'Anton',sans-serif; font-size:24px; color:var(--gold-bright); min-width:40px; }
+  .chk{ display:flex; align-items:center; gap:8px; }
+  .invite-body{ padding:0 18px 16px; display:flex; flex-direction:column; gap:8px; }
+  .invnew{ background:rgba(126,224,168,.08); border:1px solid rgba(126,224,168,.35); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:6px; }
+  .invlist{ list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .invlist li{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:13.5px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:rgba(255,255,255,.03); }
+  .invlist code{ font-family:ui-monospace, Menlo, monospace; letter-spacing:.08em; color:var(--gold-bright); }
+  .invlist .st-used{ color:rgba(246,243,234,.55); } .invlist .st-unused{ color:#7ee0a8; }
+  .invlist li button{ margin-left:auto; }
   .btn.danger{ color:#ff9b8a; border-color:rgba(255,155,138,.5); }
   .banner{ max-width:680px; margin:20px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
     background:rgba(240,192,64,0.12); border:1px solid rgba(240,192,64,0.45); color:var(--gold-bright); }
@@ -222,6 +230,8 @@
     .adminpreview{ margin:12px 12px 0; }
     #leaderboard.pane{ height:auto; min-height:0; max-height:70vh; }
     #trashtalk.pane{ height:65vh; min-height:400px; }
+    #trashtalk.pane.chat-closed{ height:auto; min-height:0; }
+    #trashtalk.chat-closed .pane-body{ padding:22px 16px; }
     .secwrap{ padding:0; margin-top:36px; }
     .entrybar, .actionbar, .panelwrap, .banner{ padding-left:16px; padding-right:16px; max-width:none; width:100%; }
     .banner{ width:auto; margin-left:16px; margin-right:16px; }
@@ -252,7 +262,7 @@
   @media print{
     @page{ size: letter landscape; margin: 0.3in; }
     body{ background:#fff; color:#111; padding:0; }
-    .topnav, .toprow, #lbDetailWrap, #admin, .rulesec, .landing, .adminpreview, .entrybar, .actionbar, .msg, .banner, .sechead, .btn-bottom-save, .pickhint{ display:none !important; }
+    .topnav, .toprow, #lbDetailWrap, #admin, .rulesec, #invite, .landing, .adminpreview, .entrybar, .actionbar, .msg, .banner, .sechead, .btn-bottom-save, .pickhint{ display:none !important; }
     header{ background:none; border-bottom:1px solid #999; padding:2px 0 6px; }
     .secwrap{ margin:0; padding:0; }
     .presenter{ font-size:8px; color:#666; margin-top:3px; }
@@ -305,6 +315,23 @@
   </details>
 </section>
 
+<!-- ============ INVITE A FRIEND (members only) ============ -->
+<section id="invite" class="rulesec" hidden>
+  <details id="inviteBox">
+    <summary>Invite a friend</summary>
+    <div class="invite-body">
+      <p class="small" id="invIntro">Each code works once, for one person. You can make up to <b id="invCap">10</b>.</p>
+      <div class="setrow"><button class="btn btn-primary btn-sm" id="btnMakeCode">Invite a friend</button><span class="small" id="invMsg"></span></div>
+      <div class="invnew" id="invNew" hidden>
+        <div class="small">Send this link to one friend:</div>
+        <div class="setrow"><code class="invcode" id="invNewCode"></code></div>
+        <div class="setrow"><input id="invNewLink" type="text" readonly aria-label="Invite link"><button class="btn btn-ghost btn-sm" id="btnCopyNew">Copy link</button></div>
+      </div>
+      <ul class="invlist" id="invList"></ul>
+    </div>
+  </details>
+</section>
+
 <!-- The live site (leaderboard, chat, bracket entry) is only put on the page for invited members after launch,
      or for the signed-in admin. Until then it is not in the DOM at all. -->
 <div id="liveMount"></div>
@@ -340,10 +367,15 @@
   </section>
 
   <!-- ============ TRASH TALK ============ -->
-  <section id="trashtalk" class="pane">
-    <div class="pane-head"><h2>Trash <span>Talk</span></h2><span class="small" id="chatStatus"></span></div>
-    <div class="pane-body chat-list" id="chatList"><div class="chat-empty">Loading the trash talk…</div></div>
-    <div class="chat-compose">
+  <section id="trashtalk" class="pane chat-closed">
+    <div class="pane-head"><h2>Trash <span>Talk</span></h2><span class="small" id="chatStatus"></span><button class="btn btn-ghost btn-sm" id="btnHideChat" hidden>Hide</button></div>
+    <div class="pane-body chat-list" id="chatList">
+      <div class="chat-empty" id="chatGate">
+        <button class="btn btn-primary" id="btnShowChat">Show Trash Talk</button>
+        <div class="small" style="margin-top:8px;">Loads the latest messages and keeps them live while it’s open.</div>
+      </div>
+    </div>
+    <div class="chat-compose" id="chatCompose" hidden>
       <label class="chat-as">Posting as <input id="chatAuthor" maxlength="40" placeholder="your name"></label>
       <form class="chat-form" id="chatForm" autocomplete="off">
         <input id="chatText" maxlength="280" placeholder="Talk your trash…" aria-label="Message">
@@ -430,6 +462,14 @@
           <div class="small">A new code only stops new people from joining. Anyone who already joined keeps access.</div>
         </div>
         <div class="setblock">
+          <span class="small">Member invites</span>
+          <div class="setrow"><label class="small" for="inpInviteCap">Codes per member</label><input id="inpInviteCap" type="number" min="0" max="100" step="1" value="10" style="max-width:90px;"></div>
+          <label class="small chk"><input type="checkbox" id="chkInvitesPaused"> Pause member invites (no new codes, unused codes stop working)</label>
+          <label class="small chk"><input type="checkbox" id="chkStopAtDeadline"> Stop member invites automatically at the entry deadline</label>
+          <div class="setrow"><button class="btn btn-primary btn-sm" id="btnSaveSettings">Save</button><span class="small" id="settingsMsg"></span></div>
+          <div class="small">Your master link (above) always works and has no limit.</div>
+        </div>
+        <div class="setblock">
           <span class="small">Members</span>
           <div class="setrow"><b class="memcount" id="memberCount">—</b><button class="btn btn-ghost btn-sm" id="btnRefreshMembers">Refresh</button><button class="btn btn-ghost btn-sm danger" id="btnRemoveMembers">Remove all members</button></div>
           <div class="small" id="membersMsg"></div>
@@ -463,13 +503,27 @@
       <div class="actionbar" style="margin-left:0; padding:0;">
         <button class="btn btn-primary" id="btnSaveResults">Save Official Results</button>
         <button class="btn btn-ghost" id="btnLoadResults">Reload</button>
+        <button class="btn btn-ghost" id="btnRebuildLb">Rebuild leaderboard</button>
         <span class="small">Title game total points:</span>
         <input id="admTb" type="number" min="0" max="400" style="width:90px; padding:10px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,.06); color:var(--chalk); font-size:15px;">
       </div>
       <div class="msg" id="resultsMsg" style="padding:0;"></div>
+      <div class="small" id="lbBuildMsg"></div>
       <div class="small" id="lastUpdated"></div>
     </div>
     <div class="scrollwrap"><div class="bracket" id="bracketAdmin"></div></div>
+
+    <div class="panelwrap">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <h3 class="sec" style="margin:0;">Members</h3>
+        <button class="btn btn-ghost" id="btnLoadMembers">Refresh members</button>
+      </div>
+      <div class="small" id="membersStatus" style="margin-top:6px;">Members have no names (they join anonymously); each is shown by a short ID.</div>
+      <div class="tablewrap"><table class="log" id="membersTable">
+        <thead><tr><th>Member</th><th>Invited by</th><th>Joined</th><th>Codes made</th><th>Codes used</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
 
     <div class="panelwrap">
       <h3 class="sec">3 · Payments to collect</h3>

@@ -31,6 +31,14 @@ async function eventually(fn, what, ms = 10000) {
   while (Date.now() < end) { if (await fn()) return; await new Promise(r => setTimeout(r, 200)); }
   assert.fail('timed out waiting for: ' + what);
 }
+async function rebuildAsAdmin() {
+  const page = await openPage(undefined, { k: null, expect: null });
+  await page.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+  await waitFor(page, () => document.getElementById('adminContent').style.display !== 'none');
+  await page.click('#btnRebuildLb');
+  await waitFor(page, () => /rebuilt from/.test(document.getElementById('lbBuildMsg').textContent));
+  await page.context().close();
+}
 const waitMsg = (page, re) => waitFor(page, re => new RegExp(re).test(document.getElementById('saveMsg').textContent), re.source, { timeout: 15000 });
 
 before(async () => {
@@ -111,6 +119,11 @@ describe('app against the emulators', () => {
     await setConfig(env, LOCKED);
     await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'official/main'),
       { picks: { r89: 8, r710: 7, r611: 6, r512: 5 }, finalTotal: null, updatedAt: Timestamp.now() }));
+    await rebuildAsAdmin();
+    const lb = (await dbDocs('leaderboard')).find(d => d.id === 'main');
+    assert.equal(lb.rows.length, 2);
+    assert.deepEqual(Object.keys(lb.rows[0]).sort(), ['bracketName', 'champion', 'id', 'max', 'name', 'pts', 'slot', 'tiebreak']);
+    assert.equal(lb.rows[0].pts, 4); assert.equal(lb.rows[1].pts, 0);
     const page = await openPage();
     assert.match(await text(page, '#statusBanner'), /Entries are closed/);
     await waitFor(page, () => document.querySelectorAll('#lbTable tbody tr').length === 2);
@@ -132,6 +145,14 @@ describe('app against the emulators', () => {
   test('chat: send, escape, throttle, ignore empty, rank badge after lock', async () => {
     const page = await openPage();
     await waitFor(page, () => document.querySelectorAll('#lbTable tbody tr').length === 2);
+    // Trash Talk does not load until tapped: no messages, no compose box, and no listener yet
+    assert.ok(await page.locator('#btnShowChat').isVisible());
+    assert.ok(!(await page.locator('#chatCompose').isVisible()));
+    await page.locator('#trashtalk').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#chatList .cm').count(), 0, 'scrolling alone does not load chat');
+    await page.click('#btnShowChat');
+    assert.ok(await page.locator('#chatCompose').isVisible());
     await page.fill('#chatAuthor', 'Upset Special'); await page.locator('#chatAuthor').dispatchEvent('change');
     const evil = '<b>hi</b> & <img src=x onerror=alert(1)>';
     await page.fill('#chatText', evil);
@@ -222,6 +243,7 @@ describe('app against the emulators', () => {
       await setDoc(doc(db, 'brackets', expectedId('nick', 1)), { name: 'Nick', bracketName: 'Main Bracket', slot: 1, picks: p, tiebreak: 50, ts: Timestamp.now() });
       await setDoc(doc(db, 'brackets', expectedId('nick', 2)), { name: 'Nick', bracketName: 'Wild Card', slot: 2, picks: { ...p, final: 2 }, tiebreak: 61, ts: Timestamp.now() });
     });
+    await rebuildAsAdmin();
     const page = await openPage();
     await waitFor(page, () => document.querySelectorAll('#lbTable tbody tr').length === 4);
     const rows = await page.evaluate(() => [...document.querySelectorAll('#lbTable tbody tr')].map(tr => ({
@@ -235,7 +257,9 @@ describe('app against the emulators', () => {
     // whole row opens the picks view, heading "<Name> - <Bracket name>"
     await page.locator('#lbTable tbody tr', { hasText: 'Wild Card' }).locator('td').last().click();
     assert.equal(await text(page, '#lbDetailName'), 'Nick - Wild Card');
-    assert.equal(await text(page, '#lbDetailMeta'), 'Tiebreak: 61');
+    await waitFor(page, () => document.getElementById('lbDetailMeta').textContent === 'Tiebreak: 61');
+    assert.ok(await page.locator('#bracketLbDetail .match').count() > 0, 'picks fetched by id on click');
+    assert.ok(await page.evaluate(id => !!localStorage.getItem('cfp:b:emu:' + id), (await dbDocs('leaderboard')).find(d => d.id === 'main').rows.find(r => r.bracketName === 'Wild Card').id), 'bracket cached for 24 h');
     await page.context().close();
 
     const m = await openPage({ width: 390, height: 844 });
@@ -380,5 +404,90 @@ describe('app against the emulators', () => {
     const d = await openPage(undefined, { expect: 'landing' });
     assert.equal(await d.evaluate(() => document.getElementById('rulesBox').open), true);
     await d.context().close();
+  });
+
+  test('member invite: make a code, a friend redeems it in another browser, a second redeem is refused', async () => {
+    await setConfig(env, OPEN);
+    const owner = await openPage();
+    await owner.click('#inviteBox summary');
+    await waitFor(owner, () => /left\./.test(document.getElementById('invMsg').textContent));
+    assert.equal(await text(owner, '#invCap'), '10');
+    await owner.click('#btnMakeCode');
+    await waitFor(owner, () => !!document.getElementById('invNewLink').value);
+    const link = await owner.inputValue('#invNewLink');
+    const code = await text(owner, '#invNewCode');
+    assert.match(code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{12}$/);
+    assert.match(link, /\/\?k=[A-Z0-9]{12}&by=.+$/);
+    const toLocal = l => l + '&emulator';
+
+    const friend = await (await browser.newContext()).newPage();
+    friend.on('pageerror', e => pageErrors.push(String(e)));
+    await friend.goto(toLocal(link));
+    await waitFor(friend, () => document.body.dataset.view === 'site');
+    assert.ok(await friend.locator('#bracketPick').isVisible(), 'the friend sees the live site');
+    assert.equal(await friend.evaluate(() => location.search), '?emulator');
+    const c = (await dbDocs('codes')).find(d => d.id === code);
+    assert.ok(c.usedBy);
+    assert.equal((await dbDocs('members')).find(m => m.id === c.usedBy).invitedBy, c.owner);
+
+    const third = await (await browser.newContext()).newPage();
+    await third.goto(toLocal(link));
+    await waitFor(third, () => document.body.dataset.view === 'landing' && /already used/.test((document.getElementById('landNote') || {}).textContent || ''));
+    assert.match(await text(third, '#landNote'), /invite-only/);
+    assert.equal(await third.locator('#bracketPick').count(), 0);
+
+    await owner.click('#inviteBox summary'); await owner.click('#inviteBox summary');   // close + reopen reloads the list
+    await waitFor(owner, () => /used by a friend/.test(document.getElementById('invList').textContent));
+    await Promise.all([owner.context().close(), friend.context().close(), third.context().close()]);
+  });
+
+  test('admin Members section: invitedBy shown, pause disables member codes, "Remove + invited" removes both', async () => {
+    await setConfig(env, OPEN);
+    const admin = await openPage(undefined, { k: null, expect: null });
+    await admin.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(admin, () => document.querySelectorAll('#membersTable tbody tr').length > 0);
+    const rows = await admin.locator('#membersTable tbody tr').allTextContents();
+    assert.ok(rows.some(r => /admin link/.test(r)) && rows.some(r => /#\w{6}/.test(r)));
+    const withInvitee = admin.locator('#membersTable button[data-rmall]').first();
+    assert.ok(await withInvitee.count() > 0, 'the inviter from the previous test has an invitee');
+    const before = (await dbDocs('members')).length;
+    await withInvitee.click();
+    await waitFor(admin, n => document.querySelectorAll('#membersTable tbody tr').length === n, before - 2);
+    assert.equal((await dbDocs('members')).length, before - 2);
+
+    await admin.check('#chkInvitesPaused'); await admin.click('#btnSaveSettings');
+    await waitFor(admin, () => /Saved/.test(document.getElementById('settingsMsg').textContent));
+    assert.equal((await dbDocs('config')).find(d => d.id === 'settings').memberInvitesPaused, true);
+    const m = await openPage();
+    await m.click('#inviteBox summary');
+    await waitFor(m, () => /paused/.test(document.getElementById('invMsg').textContent));
+    assert.ok(await m.locator('#btnMakeCode').isDisabled());
+    await admin.uncheck('#chkInvitesPaused'); await admin.click('#btnSaveSettings');
+    await Promise.all([m.context().close(), admin.context().close()]);
+  });
+
+  test('Trash Talk: members get the newest 10 after tapping; Hide detaches; the admin sees up to 50 without tapping', async () => {
+    await setConfig(env, OPEN);
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (let i = 0; i < 30; i++) await setDoc(doc(d, 'chat', 'bulk' + String(i).padStart(2, '0')), { author: 'Bot', text: 'message ' + i, ts: Timestamp.fromMillis(Date.now() - (30 - i) * 1000) });
+    });
+    const m = await openPage();
+    assert.equal(await m.locator('#chatList .cm').count(), 0);
+    await m.click('#btnShowChat');
+    await waitFor(m, () => document.querySelectorAll('#chatList .cm').length === 10);
+    const texts = await m.locator('#chatList .cm-x').allTextContents();
+    assert.equal(texts[texts.length - 1], 'message 29', 'newest at the bottom');
+    assert.equal(texts[0], 'message 20');
+    await m.click('#btnHideChat');
+    assert.ok(await m.locator('#btnShowChat').isVisible());
+    assert.equal(await m.locator('#chatList .cm').count(), 0);
+    await m.context().close();
+
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.querySelectorAll('#chatList .cm').length >= 30);
+    assert.ok(!(await a.locator('#btnHideChat').isVisible()), 'the admin chat stays open');
+    await a.context().close();
   });
 });
