@@ -19,6 +19,8 @@ async function openPage(viewport = { width: 1280, height: 900 }, { k = INVITE, e
   if (beforeGoto) await beforeGoto(page);
   await page.goto(URL + (k ? '&k=' + encodeURIComponent(k) : ''));
   if (expect) await waitFor(page, v => document.body.dataset.view === v, expect);
+  // with an invite link, also wait until the join has settled (member / refused), so member-only parts are on the page
+  if (k && expect) await waitFor(page, () => ['member', 'bad', 'error'].includes(document.body.dataset.member));
   return page;
 }
 const dbDocs = async name => {
@@ -355,8 +357,14 @@ describe('app against the emulators', () => {
     await setConfig(env, OPEN, { launch: 3600e3 });
     const v = await openPage(undefined, { k: null, expect: 'landing' });
     assert.ok(await v.locator('#requestInvite').isVisible());
-    assert.equal(await text(v, '#reqTitle'), 'Want in? Leave your name and number and Nick will text you.');
-    assert.equal(await text(v, '.reqconsent'), 'By submitting you agree that Nick may text you about this pool. No spam.');
+    assert.equal(await text(v, '#reqTitle'), 'Want in? Leave your name and number and we will text you.');
+    assert.equal(await text(v, '.reqconsent'), 'By submitting you agree to be texted about this pool. No spam.');
+    assert.deepEqual(await v.locator('#reqForm .reqfield > span').allTextContents(), ['Name', 'Mobile phone', 'Who invited you?'], 'field order');
+    const form = await v.evaluate(() => { const f = document.getElementById('reqForm'), hp = document.querySelector('.hp'), r = hp.getBoundingClientRect();
+      return { method: f.method, named: f.querySelectorAll('[name]').length, hpHidden: hp.getAttribute('aria-hidden'), inert: hp.hasAttribute('inert'),
+        tab: document.getElementById('reqWebsite').tabIndex, offscreen: r.right <= 0 || r.left >= innerWidth }; });
+    assert.deepEqual(form, { method: 'post', named: 0, hpHidden: 'true', inert: true, tab: -1, offscreen: true }, 'script-only form; honeypot hidden, not tabbable');
+    const urlBefore = await v.evaluate(() => location.href);
     await v.fill('#reqName', 'Jamie Fox'); await v.fill('#reqRef', 'Sam Rivera');
     await v.fill('#reqPhone', '12');
     await v.click('#reqSend');
@@ -365,6 +373,7 @@ describe('app against the emulators', () => {
     await v.click('#reqSend');
     await waitFor(v, () => !document.getElementById('reqDone').hidden);
     assert.equal(await text(v, '#reqDone'), "You'll get a text soon.");
+    assert.equal(await v.evaluate(() => location.href), urlBefore, 'submitting never changes the URL');
     assert.ok(await v.locator('#reqForm').isHidden());
     const reqs = await dbDocs('inviteRequests');
     assert.equal(reqs.length, 1);
@@ -403,6 +412,27 @@ describe('app against the emulators', () => {
     await waitFor(a, () => document.querySelectorAll('#reqTable tbody tr').length === 2);
     const row = a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' });
     assert.match(await row.textContent(), /\(404\) 555-1234x2.*Sam Rivera/s);
+    // Live text: off until a Venmo handle is saved
+    const off = row.locator('button[data-live-off]');
+    assert.ok(await off.isDisabled());
+    assert.equal(await off.getAttribute('title'), 'Set your Venmo handle in Pool Settings first');
+    assert.match(await text(a, '#reqStatus'), /Set your Venmo handle in Pool Settings first/);
+    await a.fill('#inpVenmoHandle', '@Pig-Ent_Nick'); await a.click('#btnSaveVenmo');
+    await waitFor(a, () => /Saved/.test(document.getElementById('venmoMsg').textContent));
+    assert.equal((await dbDocs('secrets')).find(d => d.id === 'admin').venmoHandle, 'Pig-Ent_Nick');
+    const live = await a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' }).locator('a[data-live]').getAttribute('href');
+    assert.match(live, /^sms:\+14045551234\?&body=/);
+    const liveBody = decodeURIComponent(live.split('?&body=')[1]);
+    const link = 'http://localhost:5055/?k=' + INVITE;
+    assert.equal(liveBody, 'The field is set, the brackets are live! 🏈 Here\'s your link: ' + link + '\n\n' +
+      'How it works: pick the winner of all 11 games in the 12-team playoff, first round through the title game. Scoring is 1 / 2 / 4 / 8 points per correct pick by round. Up to 5 brackets per person.\n\n' +
+      'Buy-in is $20 per bracket. Venmo it to @Pig-Ent_Nick with the same handle you enter on your bracket, and I\'ll mark you paid.\n\n' +
+      'Picks lock at the first kickoff, ' + await a.evaluate(() => { const d = new Date(Date.parse(document.getElementById('inpDeadline').value)), et = { timeZone: 'America/New_York' }; return d.toLocaleDateString('en-US', { ...et, month: 'short', day: 'numeric' }) + ' at ' + d.toLocaleTimeString('en-US', { ...et, hour: 'numeric', minute: '2-digit' }) + ' ET'; }) +
+      '. After that everyone\'s picks are revealed and the leaderboard goes live. Tiebreaker: your guess for total combined points in the title game, closest without going over.\n\nTrash talk is encouraged. Good luck!');
+    assert.match(liveBody, /Picks lock at the first kickoff, [A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d{2} [AP]M ET\./);
+    assert.equal((await dbDocs('inviteRequests')).find(r => r.name === 'Jamie Fox').contacted, false, 'Live text does not mark contacted');
+    await a.fill('#inpVenmoHandle', ''); await a.click('#btnSaveVenmo');
+    await waitFor(a, () => /Cleared/.test(document.getElementById('venmoMsg').textContent));
     const href = await row.locator('a[data-sms]').getAttribute('href');
     assert.match(href, /^sms:\+14045551234\?&body=/);
     const body = decodeURIComponent(href.split('?&body=')[1]);
@@ -478,6 +508,24 @@ describe('app against the emulators', () => {
     assert.equal(s4[2], 'rgb(255, 255, 255)'); assert.equal(s4[1], 'rgb(17, 17, 17)');
     assert.equal(s1[2], 'rgb(187, 0, 0)'); assert.equal(s1[1], 'rgb(255, 255, 255)');
     await Promise.all([member.context().close(), a.context().close()]);
+  });
+
+  test('logo: Pig Entertainment logo above the title on the countdown page and on the live site, fixed size, loads', async () => {
+    const check = async p => p.evaluate(() => { const i = document.querySelector('header img.logo'), h1 = document.querySelector('header h1');
+      return { alt: i.alt, w: i.getAttribute('width'), h: i.getAttribute('height'), loaded: i.complete && i.naturalWidth > 1000,
+        above: i.getBoundingClientRect().bottom <= h1.getBoundingClientRect().top + 1, credit: document.querySelector('.presenter').textContent,
+        shown: Math.round(i.getBoundingClientRect().width) }; });
+    await setConfig(env, OPEN, { launch: 3600e3 });
+    const pre = await openPage(undefined, { k: null, expect: 'landing' });
+    await waitFor(pre, () => document.querySelector('header img.logo').complete);
+    assert.deepEqual(await check(pre), { alt: 'Pig Entertainment logo', w: '140', h: '138', loaded: true, above: true, credit: 'Brought to you by Pig Entertainment', shown: 140 });
+    await pre.context().close();
+    await setConfig(env, OPEN);
+    const live = await openPage({ width: 390, height: 844 });
+    await waitFor(live, () => document.querySelector('header img.logo').complete);
+    const c = await check(live);
+    assert.ok(c.loaded && c.above && c.shown === 120, JSON.stringify(c));
+    await live.context().close();
   });
 
   test('no code = landing only (even after launch); a wrong code is refused and not remembered', async () => {

@@ -369,7 +369,7 @@ function view(){
 let mounted = false;
 function onStateChange(){
   const v = view(), p = phase();
-  document.body.dataset.view = v; document.body.dataset.phase = p;
+  document.body.dataset.view = v; document.body.dataset.phase = p; document.body.dataset.member = memberState;
   if(v === 'site' && !mounted) mountLive();
   if(v !== 'site' && mounted) unmountLive();
   placeRules();
@@ -773,8 +773,8 @@ $('reqForm').addEventListener('submit', async e => {
   const referrer = $('reqRef').value.trim().replace(/\s+/g, ' ');
   const phone = normPhone($('reqPhone').value);
   if(name.length < 2 || name.length > 60){ err.textContent = 'Please enter your name (2 to 60 characters).'; return; }
-  if(referrer.length < 2 || referrer.length > 60){ err.textContent = 'Please tell us who sent you this (2 to 60 characters).'; return; }
   if(!phone){ err.textContent = 'Please enter a 10-digit US mobile number, like (404) 555-1234.'; return; }
+  if(referrer.length < 2 || referrer.length > 60){ err.textContent = 'Please tell us who invited you (2 to 60 characters).'; return; }
   if(Date.now() - reqLastAt < REQ_GAP_MS){ err.textContent = 'Please wait a few seconds and try again.'; return; }
   reqLastAt = Date.now();
   $('reqSend').disabled = true;
@@ -1187,7 +1187,7 @@ async function loadAdminData(){
   $('inpDeadline').value = isoET(deadlineMs);
   $('inpOpensAt').value = isoET(opensAtMs);
   $('inpHouseRules').value = houseRulesText; updateHouseCount();
-  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount(); loadSettings(); loadMembers(); loadNewRequestCount();
+  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount(); loadSettings(); loadMembers(); loadNewRequestCount(); loadVenmo();
   autoRebuildIfStale();
 }
 /* After lock, make sure the standings exist and were built after the deadline (brackets can't change after that). */
@@ -1423,6 +1423,44 @@ async function loadRequests(){
   }catch(e){ $('reqStatus').textContent = 'Could not load: ' + errText(e); return; }
   drawRequests();
 }
+/* "Live text": the go-live message with the master link, the organizer's Venmo handle and the lock time. */
+let venmoHandle = '';
+function fmtLock(ms){   // "Dec 18 at 8:00 PM ET"
+  const d = new Date(ms), et = {timeZone:'America/New_York'};
+  return d.toLocaleDateString('en-US', {...et, month:'short', day:'numeric'}) + ' at ' + d.toLocaleTimeString('en-US', {...et, hour:'numeric', minute:'2-digit'}) + ' ET';
+}
+function lockMsForMessage(){   // the saved deadline, or what's typed in "Entries lock at" if the field isn't saved yet
+  if(fieldSet) return deadlineMs;
+  const typed = Date.parse(($('inpDeadline').value || '').trim());
+  return isNaN(typed) ? deadlineMs : typed;
+}
+function liveTextBody(){
+  const link = inviteUrl(currentInvite);
+  return 'The field is set, the brackets are live! 🏈 Here\'s your link: ' + link + '\n\n' +
+    'How it works: pick the winner of all 11 games in the 12-team playoff, first round through the title game. Scoring is 1 / 2 / 4 / 8 points per correct pick by round. Up to 5 brackets per person.\n\n' +
+    'Buy-in is $20 per bracket. Venmo it to @' + venmoHandle + ' with the same handle you enter on your bracket, and I\'ll mark you paid.\n\n' +
+    'Picks lock at the first kickoff, ' + fmtLock(lockMsForMessage()) + '. After that everyone\'s picks are revealed and the leaderboard goes live. Tiebreaker: your guess for total combined points in the title game, closest without going over.\n\n' +
+    'Trash talk is encouraged. Good luck!';
+}
+function liveSmsHref(r){
+  if(!currentInvite || !venmoHandle) return '';
+  return 'sms:+1' + r.phone + '?&body=' + encodeURIComponent(liveTextBody());
+}
+async function loadVenmo(){
+  try{ const s = await getDoc(doc(db, 'secrets', 'admin')); venmoHandle = s.exists() ? (s.data().venmoHandle || '') : ''; }
+  catch(e){ venmoHandle = ''; }
+  $('inpVenmoHandle').value = venmoHandle ? '@' + venmoHandle : '';
+  if(reqLoaded) drawRequests();
+}
+$('btnSaveVenmo').onclick = async function(){
+  const v = $('inpVenmoHandle').value.trim().replace(/^@+/, '');
+  if(v && !/^[A-Za-z0-9_-]{2,30}$/.test(v)){ setMsg('venmoMsg', false, 'That doesn’t look like a Venmo handle (letters, numbers, - and _).'); return; }
+  try{ await setDoc(doc(db, 'secrets', 'admin'), {venmoHandle:v}, {merge:true}); }
+  catch(e){ setMsg('venmoMsg', false, 'Save failed: ' + errText(e)); return; }
+  venmoHandle = v; $('inpVenmoHandle').value = v ? '@' + v : '';
+  setMsg('venmoMsg', true, v ? 'Saved. Live text is ready.' : 'Cleared. Live text is off until you set a handle.');
+  if(reqLoaded) drawRequests();
+};
 function requestSmsHref(r){
   if(!currentInvite) return '';
   const first = (r.name || '').trim().split(/\s+/)[0] || 'there';
@@ -1438,16 +1476,19 @@ function drawRequests(flashId){
     .filter(r => reqFilter === 'all' || (reqFilter === 'contacted') === !!r.contacted)
     .filter(r => !q || (r.name || '').toLowerCase().includes(q) || (r.referrer || '').toLowerCase().includes(q) || (qd && (r.phone || '').includes(qd)));
   $('reqStatus').textContent = reqRows.length + ' request' + (reqRows.length === 1 ? '' : 's') + ' · ' + newCount + ' new · showing ' + list.length +
-    (currentInvite ? '' : ' · generate the master invite code (Pool settings) to enable Text invite');
+    (currentInvite ? '' : ' · generate the master invite code (Pool settings) to enable Text invite') +
+    (venmoHandle ? '' : ' · Set your Venmo handle in Pool Settings first (for Live text)');
   const tbody = document.querySelector('#reqTable tbody');
   tbody.innerHTML = list.map(r => {
-    const sms = requestSmsHref(r);
+    const sms = requestSmsHref(r), live = liveSmsHref(r);
     return '<tr class="' + (r.contacted ? 'paid' : 'unpaid') + '" data-id="' + esc(r.id) + '"><td>' + esc(r.name) + '</td>' +
       '<td style="white-space:nowrap;">' + esc(fmtPhone(r.phone)) + (counts[r.phone] > 1 ? '<span class="dup" title="Same number on several requests">x' + counts[r.phone] + '</span>' : '') + '</td>' +
       '<td>' + esc(r.referrer || '—') + '</td><td>' + (r.ts ? esc(fmtET(r.ts)) : '—') + '</td>' +
       '<td><label><input type="checkbox" data-contacted="' + esc(r.id) + '"' + (r.contacted ? ' checked' : '') + ' aria-label="Contacted: ' + esc(r.name) + '">' +
       '<span class="paylbl">' + (r.contacted ? 'Contacted' : 'New') + '</span></label>' + (flashId === r.id ? '<span class="flash">Saved</span>' : '') + '</td>' +
       '<td style="white-space:nowrap;">' + (sms ? '<a class="btn btn-primary btn-sm" data-sms="' + esc(r.id) + '" href="' + esc(sms) + '">Text invite</a>' : '<button class="btn btn-ghost btn-sm" disabled>Text invite</button>') +
+      ' ' + (live ? '<a class="btn btn-primary btn-sm" data-live="' + esc(r.id) + '" href="' + esc(live) + '">Live text</a>'
+                  : '<button class="btn btn-ghost btn-sm" data-live-off="' + esc(r.id) + '" disabled title="' + (venmoHandle ? 'Generate the master invite code first' : 'Set your Venmo handle in Pool Settings first') + '">Live text</button>') +
       ' <button class="btn btn-ghost btn-sm danger" data-reqdel="' + esc(r.id) + '">Delete</button></td></tr>';
   }).join('');
   tbody.querySelectorAll('input[data-contacted]').forEach(cb => cb.onchange = async () => {
