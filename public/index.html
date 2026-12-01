@@ -20,6 +20,7 @@
   header{ padding:26px 20px 18px; text-align:center;
     background:linear-gradient(180deg, var(--night-2) 0%, var(--night) 100%); }
   .presenter{ font-family:'Oswald',sans-serif; text-transform:uppercase; letter-spacing:.28em; font-size:10.5px; color:rgba(246,243,234,0.5); margin-top:12px; }
+  .logo{ display:block; width:140px; height:auto; aspect-ratio:1303 / 1283; margin:0 auto 12px; }
   h1{ font-family:'Anton',sans-serif; font-size:clamp(28px,5.5vw,52px); margin:0; text-transform:uppercase; line-height:.95; color:var(--gold-bright); overflow-wrap:break-word; }
 
   /* ---- sticky navbar ---- */
@@ -104,10 +105,11 @@
   .reqfield input:focus{ outline:2px solid var(--gold-bright); }
   .reqconsent{ margin-top:8px; } .reqerr{ color:#ff9b8a; margin-top:6px; min-height:16px; }
   .reqdone{ font-family:'Oswald',sans-serif; font-size:20px; color:#7ee0a8; text-align:center; padding:8px 0; }
-  .hp{ position:absolute !important; left:-10000px !important; width:1px; height:1px; overflow:hidden; }
+  .hp{ position:absolute !important; left:-10000px !important; top:auto; width:1px; height:1px; overflow:hidden; opacity:0; pointer-events:none; }
   .reqsum{ cursor:pointer; list-style:none; } .reqsum::-webkit-details-marker{ display:none; }
   .reqsum .sec{ font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:14px; color:var(--gold-bright); letter-spacing:.06em; }
   .dup{ display:inline-block; margin-left:6px; background:#ff9b8a; color:var(--navy); border-radius:8px; padding:0 6px; font-size:11px; font-weight:700; }
+  .changehandle{ color:var(--gold-bright); margin-left:4px; }
   .btn.danger{ color:#ff9b8a; border-color:rgba(255,155,138,.5); }
   .banner{ max-width:680px; margin:20px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
     background:rgba(240,192,64,0.12); border:1px solid rgba(240,192,64,0.45); color:var(--gold-bright); }
@@ -250,6 +252,7 @@
 
   @media screen and (max-width: 899px){
     header{ padding:22px 16px 16px; }
+    .logo{ width:120px; margin-bottom:10px; }
     .topnav .navin{ padding:0 10px; gap:2px; }
     .topnav a{ font-size:13px; padding:7px 9px; letter-spacing:.04em; }
     .topnav a.navadmin{ font-size:11.5px; }
@@ -332,6 +335,7 @@
 <body>
 
 <header>
+  <img class="logo" src="/assets/pig-logo-gold.v1.png" width="140" height="138" alt="Pig Entertainment logo" decoding="async" fetchpriority="high">
   <h1>College Football Playoff Pool 2026</h1>
   <div class="presenter">Brought to you by Pig Entertainment</div>
 </header>
@@ -355,13 +359,16 @@
 <section id="requestInvite" class="reqcard" hidden aria-labelledby="reqTitle">
   <div class="adminnote" id="reqAdminNote" hidden>Admin preview: visitors without an invite see this card.</div>
   <h3 class="reqtitle" id="reqTitle">Want in? Leave your name and number and we will text you.</h3>
-  <form id="reqForm" novalidate>
+  <!-- Submitted by app.js only. The inputs have no name attributes and the form POSTs to "/", so even without
+       JavaScript nothing typed here could ever end up in a URL. -->
+  <form id="reqForm" method="post" action="/" novalidate>
     <div class="reqgrid">
       <label class="reqfield"><span>Name</span><input id="reqName" maxlength="60" autocomplete="name" required></label>
-      <label class="reqfield"><span>Who sent you this?</span><input id="reqRef" maxlength="60" placeholder="e.g. a friend’s name" required></label>
       <label class="reqfield"><span>Mobile phone</span><input id="reqPhone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="(404) 555-1234" required></label>
+      <label class="reqfield"><span>Who invited you?</span><input id="reqRef" maxlength="60" placeholder="e.g. a friend’s name" required></label>
     </div>
-    <div class="hp" aria-hidden="true"><label>Website <input id="reqWebsite" tabindex="-1" autocomplete="off"></label></div>
+    <!-- Honeypot: off-screen, hidden from screen readers, not focusable. Real visitors never see it; bots that fill it are dropped. -->
+    <div class="hp" aria-hidden="true" inert><label>Website <input id="reqWebsite" tabindex="-1" autocomplete="off"></label></div>
     <button class="btn btn-primary" id="reqSend" type="submit">Send</button>
     <div class="small reqconsent">By submitting you agree to be texted about this pool. No spam.</div>
     <div class="small reqerr" id="reqErr" role="alert"></div>
