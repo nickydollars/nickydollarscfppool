@@ -1219,7 +1219,7 @@ async function loadAdminData(){
   $('inpDeadline').value = isoET(deadlineMs);
   $('inpOpensAt').value = isoET(opensAtMs);
   $('inpHouseRules').value = houseRulesText; updateHouseCount();
-  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount(); loadSettings(); loadMembers(); loadNewRequestCount(); loadVenmo();
+  buildCfgRows(); loadOfficialResults(); loadSubmissions(); loadInvite(); loadMemberCount(); loadSettings(); loadMembers(); loadNewRequestCount();
   autoRebuildIfStale();
 }
 /* After lock, make sure the standings exist and were built after the deadline (brackets can't change after that). */
@@ -1455,8 +1455,10 @@ async function loadRequests(){
   }catch(e){ $('reqStatus').textContent = 'Could not load: ' + errText(e); return; }
   drawRequests();
 }
-/* "Live text": the go-live message with the master link, the organizer's Venmo handle and the lock time. */
-let venmoHandle = '';
+/* "Live text": the go-live message with the master link, the organizer's Venmo handle and the lock time.
+   The handle is asked for on first use and kept ONLY in this browser's localStorage. It is never written to
+   Firestore, never put in the page (the sms: link is built at tap time), and never logged. */
+const ADMIN_VENMO_KEY = 'cfp:adminVenmoHandle';
 function fmtLock(ms){   // "Dec 18 at 8:00 PM ET"
   const d = new Date(ms), et = {timeZone:'America/New_York'};
   return d.toLocaleDateString('en-US', {...et, month:'short', day:'numeric'}) + ' at ' + d.toLocaleTimeString('en-US', {...et, hour:'numeric', minute:'2-digit'}) + ' ET';
@@ -1466,33 +1468,35 @@ function lockMsForMessage(){   // the saved deadline, or what's typed in "Entrie
   const typed = Date.parse(($('inpDeadline').value || '').trim());
   return isNaN(typed) ? deadlineMs : typed;
 }
-function liveTextBody(){
+function liveTextBody(handle){
   const link = inviteUrl(currentInvite);
   return 'The field is set, the brackets are live! 🏈 Here\'s your link: ' + link + '\n\n' +
     'How it works: pick the winner of all 11 games in the 12-team playoff, first round through the title game. Scoring is 1 / 2 / 4 / 8 points per correct pick by round. Up to 5 brackets per person.\n\n' +
-    'Buy-in is $20 per bracket. Venmo it to @' + venmoHandle + ' with the same handle you enter on your bracket, and I\'ll mark you paid.\n\n' +
+    'Buy-in is $20 per bracket. Venmo it to @' + handle + ' with the same handle you enter on your bracket, and I\'ll mark you paid.\n\n' +
     'Picks lock at the first kickoff, ' + fmtLock(lockMsForMessage()) + '. After that everyone\'s picks are revealed and the leaderboard goes live. Tiebreaker: your guess for total combined points in the title game, closest without going over.\n\n' +
     'Trash talk is encouraged. Good luck!';
 }
-function liveSmsHref(r){
-  if(!currentInvite || !venmoHandle) return '';
-  return 'sms:+1' + r.phone + '?&body=' + encodeURIComponent(liveTextBody());
+function cleanHandle(v){ return String(v || '').trim().replace(/^@+/, ''); }
+function askVenmoHandle(){   // small prompt; returns the handle or '' if cancelled / cleared
+  const cur = lsGet(ADMIN_VENMO_KEY) || '';
+  const v = window.prompt('Your Venmo handle for the Live text message (saved only on this device):', cur ? '@' + cur : '@');
+  if(v === null) return null;                                  // cancelled: leave as is
+  const h = cleanHandle(v);
+  if(!h){ lsDel(ADMIN_VENMO_KEY); return ''; }
+  if(!/^[A-Za-z0-9_-]{2,30}$/.test(h)){ alert('That doesn’t look like a Venmo handle (letters, numbers, - and _).'); return null; }
+  lsSet(ADMIN_VENMO_KEY, h);
+  return h;
 }
-async function loadVenmo(){
-  try{ const s = await getDoc(doc(db, 'secrets', 'admin')); venmoHandle = s.exists() ? (s.data().venmoHandle || '') : ''; }
-  catch(e){ venmoHandle = ''; }
-  $('inpVenmoHandle').value = venmoHandle ? '@' + venmoHandle : '';
-  if(reqLoaded) drawRequests();
+function openSms(href){
+  if(USE_EMULATOR && typeof window.__cfpSmsSpy === 'function') return window.__cfpSmsSpy(href);   // tests only
+  window.location.href = href;
 }
-$('btnSaveVenmo').onclick = async function(){
-  const v = $('inpVenmoHandle').value.trim().replace(/^@+/, '');
-  if(v && !/^[A-Za-z0-9_-]{2,30}$/.test(v)){ setMsg('venmoMsg', false, 'That doesn’t look like a Venmo handle (letters, numbers, - and _).'); return; }
-  try{ await setDoc(doc(db, 'secrets', 'admin'), {venmoHandle:v}, {merge:true}); }
-  catch(e){ setMsg('venmoMsg', false, 'Save failed: ' + errText(e)); return; }
-  venmoHandle = v; $('inpVenmoHandle').value = v ? '@' + v : '';
-  setMsg('venmoMsg', true, v ? 'Saved. Live text is ready.' : 'Cleared. Live text is off until you set a handle.');
-  if(reqLoaded) drawRequests();
-};
+function sendLiveText(r){
+  if(!currentInvite) return;
+  let h = lsGet(ADMIN_VENMO_KEY);
+  if(!h){ h = askVenmoHandle(); if(!h) return; }
+  openSms('sms:+1' + r.phone + '?&body=' + encodeURIComponent(liveTextBody(h)));   // built now, never stored in the page
+}
 function requestSmsHref(r){
   if(!currentInvite) return '';
   const first = (r.name || '').trim().split(/\s+/)[0] || 'there';
@@ -1508,19 +1512,19 @@ function drawRequests(flashId){
     .filter(r => reqFilter === 'all' || (reqFilter === 'contacted') === !!r.contacted)
     .filter(r => !q || (r.name || '').toLowerCase().includes(q) || (r.referrer || '').toLowerCase().includes(q) || (qd && (r.phone || '').includes(qd)));
   $('reqStatus').textContent = reqRows.length + ' request' + (reqRows.length === 1 ? '' : 's') + ' · ' + newCount + ' new · showing ' + list.length +
-    (currentInvite ? '' : ' · generate the master invite code (Pool settings) to enable Text invite') +
-    (venmoHandle ? '' : ' · Set your Venmo handle in Pool Settings first (for Live text)');
+    (currentInvite ? '' : ' · generate the master invite code (Pool settings) to enable Text invite and Live text');
   const tbody = document.querySelector('#reqTable tbody');
   tbody.innerHTML = list.map(r => {
-    const sms = requestSmsHref(r), live = liveSmsHref(r);
+    const sms = requestSmsHref(r);
     return '<tr class="' + (r.contacted ? 'paid' : 'unpaid') + '" data-id="' + esc(r.id) + '"><td>' + esc(r.name) + '</td>' +
       '<td style="white-space:nowrap;">' + esc(fmtPhone(r.phone)) + (counts[r.phone] > 1 ? '<span class="dup" title="Same number on several requests">x' + counts[r.phone] + '</span>' : '') + '</td>' +
       '<td>' + esc(r.referrer || '—') + '</td><td>' + (r.ts ? esc(fmtET(r.ts)) : '—') + '</td>' +
       '<td><label><input type="checkbox" data-contacted="' + esc(r.id) + '"' + (r.contacted ? ' checked' : '') + ' aria-label="Contacted: ' + esc(r.name) + '">' +
       '<span class="paylbl">' + (r.contacted ? 'Contacted' : 'New') + '</span></label>' + (flashId === r.id ? '<span class="flash">Saved</span>' : '') + '</td>' +
       '<td style="white-space:nowrap;">' + (sms ? '<a class="btn btn-primary btn-sm" data-sms="' + esc(r.id) + '" href="' + esc(sms) + '">Text invite</a>' : '<button class="btn btn-ghost btn-sm" disabled>Text invite</button>') +
-      ' ' + (live ? '<a class="btn btn-primary btn-sm" data-live="' + esc(r.id) + '" href="' + esc(live) + '">Live text</a>'
-                  : '<button class="btn btn-ghost btn-sm" data-live-off="' + esc(r.id) + '" disabled title="' + (venmoHandle ? 'Generate the master invite code first' : 'Set your Venmo handle in Pool Settings first') + '">Live text</button>') +
+      ' ' + (currentInvite ? '<button class="btn btn-primary btn-sm" data-live="' + esc(r.id) + '">Live text</button>'
+                           : '<button class="btn btn-ghost btn-sm" disabled title="Generate the master invite code first">Live text</button>') +
+      ' <a href="#" class="small changehandle" data-changehandle>change handle</a>' +
       ' <button class="btn btn-ghost btn-sm danger" data-reqdel="' + esc(r.id) + '">Delete</button></td></tr>';
   }).join('');
   tbody.querySelectorAll('input[data-contacted]').forEach(cb => cb.onchange = async () => {
@@ -1529,6 +1533,12 @@ function drawRequests(flashId){
     catch(e){ cb.checked = !cb.checked; cb.disabled = false; $('reqStatus').textContent = 'Save failed: ' + errText(e); return; }
     const r = reqRows.find(x => x.id === cb.dataset.contacted); if(r) r.contacted = cb.checked;
     drawRequests(cb.dataset.contacted);
+  });
+  tbody.querySelectorAll('button[data-live]').forEach(b => b.onclick = () => { const r = reqRows.find(x => x.id === b.dataset.live); if(r) sendLiveText(r); });
+  tbody.querySelectorAll('[data-changehandle]').forEach(l => l.onclick = e => {
+    e.preventDefault();
+    const h = askVenmoHandle();
+    if(h !== null) $('reqStatus').textContent = h ? 'Venmo handle saved on this device.' : 'Venmo handle cleared on this device.';
   });
   tbody.querySelectorAll('button[data-reqdel]').forEach(b => b.onclick = async () => {
     const r = reqRows.find(x => x.id === b.dataset.reqdel);

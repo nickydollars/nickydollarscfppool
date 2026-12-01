@@ -113,6 +113,7 @@
   .chat-landing-slot #trashtalk{ margin-top:22px; height:60vh; min-height:380px; }
   .chat-landing-slot #trashtalk.chat-closed{ height:auto; min-height:0; }
   .chat-landing-slot #trashtalk.chat-closed .pane-body{ padding:22px 16px; }
+  .changehandle{ color:var(--gold-bright); margin-left:4px; }
   .btn.danger{ color:#ff9b8a; border-color:rgba(255,155,138,.5); }
   .banner{ max-width:680px; margin:20px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
     background:rgba(240,192,64,0.12); border:1px solid rgba(240,192,64,0.45); color:var(--gold-bright); }
@@ -547,11 +548,6 @@
           <div class="setrow"><input id="inviteLink" type="text" readonly aria-label="Invite link"><button class="btn btn-ghost btn-sm" id="btnCopyLink">Copy link</button></div>
           <div class="setrow"><button class="btn btn-ghost btn-sm" id="btnNewCode">Generate new code</button><span class="small" id="inviteMsg"></span></div>
           <div class="small">A new code only stops new people from joining. Anyone who already joined keeps access.</div>
-        </div>
-        <div class="setblock">
-          <label class="small" for="inpVenmoHandle">Venmo handle (used only in the "Live text" message; private to Admin)</label>
-          <div class="setrow"><input id="inpVenmoHandle" type="text" maxlength="40" placeholder="@your-venmo" autocomplete="off"><button class="btn btn-primary btn-sm" id="btnSaveVenmo">Save</button></div>
-          <div class="small" id="venmoMsg"></div>
         </div>
         <div class="setblock">
           <span class="small">Member invites</span>
