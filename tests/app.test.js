@@ -46,6 +46,9 @@ const waitMsg = (page, re) => waitFor(page, re => new RegExp(re).test(document.g
 before(async () => {
   server = await serve(PORT);
   browser = await chromium.launch();
+  // Tests never need Google Fonts; skipping them stops a slow font server from stalling page loads (seen as flaky timeouts).
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async opts => { const c = await newContext(opts); await c.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort()); return c; };
   env = await testEnv();
   await env.clearFirestore(); await clearAuth();
   await seedInvite(env);
