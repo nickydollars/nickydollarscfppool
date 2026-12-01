@@ -1402,11 +1402,11 @@ async function loadMyCodes(){
     const made = (memberDoc && memberDoc.codesMade) || 0;
     $('invCap').textContent = cap;
     $('btnMakeCode').disabled = paused || made >= cap;
-    $('invMsg').textContent = paused ? 'Member invites are paused right now.' : (made >= cap ? 'You have used all ' + cap + ' of your codes.' : (cap - made) + ' left.');
-    const codes = cSnap.docs.map(d => ({code:d.id, ...d.data()})).sort((a,b) => (b.n||0) - (a.n||0));
-    $('invList').innerHTML = codes.map(c => '<li><code>' + esc(c.code) + '</code>' +
-      (c.usedBy ? '<span class="st-used">used by a friend' + (c.usedAt ? ' · ' + esc(fmtET(c.usedAt)) : '') + '</span>'
-                : '<span class="st-unused">unused</span><button class="btn btn-ghost btn-sm" data-copy="' + esc(c.code) + '">Copy link</button>') + '</li>').join('');
+    $('invMsg').textContent = paused ? 'Member invites are paused right now.' : (made >= cap ? 'You have made all ' + cap + ' of your links.' : (cap - made) + ' left.');
+    const codes = cSnap.docs.map(d => ({code:d.id, ...d.data()})).sort((a,b) => (a.n||0) - (b.n||0));   // Friend 1, Friend 2, …
+    $('invList').innerHTML = codes.map(c => '<li><span class="friend">Friend ' + (c.n || '') + '</span>' +
+      (c.usedBy ? '<span class="st-used">Joined</span>'
+                : '<span class="st-unused">Not used yet</span><button class="btn btn-ghost btn-sm" data-copy="' + esc(c.code) + '">Copy link</button>') + '</li>').join('');
     $('invList').querySelectorAll('button[data-copy]').forEach(b => b.onclick = () => copyTo(memberInviteLink(b.dataset.copy), 'invMsg'));
     myCodesLoaded = true;
   }catch(e){ console.error(e); $('invMsg').textContent = 'Could not load your codes: ' + errText(e); }
@@ -1428,7 +1428,6 @@ $('btnMakeCode').onclick = async function(){
     await b.commit();
     memberDoc = {...(memberDoc || {}), codesMade:n};
     $('invNew').hidden = false;
-    $('invNewCode').textContent = code;
     $('invNewLink').value = memberInviteLink(code);
   }catch(e){
     console.error(e);

@@ -80,7 +80,7 @@
   .invnew{ background:rgba(126,224,168,.08); border:1px solid rgba(126,224,168,.35); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:6px; }
   .invlist{ list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
   .invlist li{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:13.5px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:rgba(255,255,255,.03); }
-  .invlist code{ font-family:ui-monospace, Menlo, monospace; letter-spacing:.08em; color:var(--gold-bright); }
+  .invlist .friend{ font-family:'Oswald',sans-serif; letter-spacing:.04em; color:var(--gold-bright); min-width:64px; }
   .invlist .st-used{ color:rgba(246,243,234,.55); } .invlist .st-unused{ color:#7ee0a8; }
   .invlist li button{ margin-left:auto; }
   .paystats{ display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; }
@@ -402,11 +402,10 @@
   <details id="inviteBox">
     <summary>Invite a friend</summary>
     <div class="invite-body">
-      <p class="small" id="invIntro">Each code works once, for one person. You can make up to <b id="invCap">10</b>.</p>
+      <p class="small" id="invIntro">Each link works for one friend. You can make up to <b id="invCap">10</b>.</p>
       <div class="setrow"><button class="btn btn-primary btn-sm" id="btnMakeCode">Invite a friend</button><span class="small" id="invMsg"></span></div>
       <div class="invnew" id="invNew" hidden>
         <div class="small">Send this link to one friend:</div>
-        <div class="setrow"><code class="invcode" id="invNewCode"></code></div>
         <div class="setrow"><input id="invNewLink" type="text" readonly aria-label="Invite link"><button class="btn btn-ghost btn-sm" id="btnCopyNew">Copy link</button></div>
       </div>
       <ul class="invlist" id="invList"></ul>
