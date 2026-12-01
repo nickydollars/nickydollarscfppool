@@ -17,7 +17,7 @@ async function openPage(viewport = { width: 1280, height: 900 }, { k = INVITE, e
   page.on('console', m => { if (/Content Security Policy|Refused to/i.test(m.text())) { cspErrors.push(m.text()); console.error('CSP', m.text()); } });
   page.on('pageerror', e => { pageErrors.push(String(e)); console.error('PAGE ERROR', e); });
   if (beforeGoto) await beforeGoto(page);
-  await page.goto(URL + (k ? '&k=' + encodeURIComponent(k) : ''));
+  await page.goto(URL + (k ? '&k=' + encodeURIComponent(k) : ''), { waitUntil: 'domcontentloaded' });   // don't wait on third-party fonts
   if (expect) await waitFor(page, v => document.body.dataset.view === v, expect);
   // with an invite link, also wait until the join has settled (member / refused), so member-only parts are on the page
   if (k && expect) await waitFor(page, () => ['member', 'bad', 'error'].includes(document.body.dataset.member));
@@ -412,17 +412,21 @@ describe('app against the emulators', () => {
     await waitFor(a, () => document.querySelectorAll('#reqTable tbody tr').length === 2);
     const row = a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' });
     assert.match(await row.textContent(), /\(404\) 555-1234x2.*Sam Rivera/s);
-    // Live text: off until a Venmo handle is saved
-    const off = row.locator('button[data-live-off]');
-    assert.ok(await off.isDisabled());
-    assert.equal(await off.getAttribute('title'), 'Set your Venmo handle in Pool Settings first');
-    assert.match(await text(a, '#reqStatus'), /Set your Venmo handle in Pool Settings first/);
-    await a.fill('#inpVenmoHandle', '@Pig-Ent_Nick'); await a.click('#btnSaveVenmo');
-    await waitFor(a, () => /Saved/.test(document.getElementById('venmoMsg').textContent));
-    assert.equal((await dbDocs('secrets')).find(d => d.id === 'admin').venmoHandle, 'Pig-Ent_Nick');
-    const live = await a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' }).locator('a[data-live]').getAttribute('href');
-    assert.match(live, /^sms:\+14045551234\?&body=/);
-    const liveBody = decodeURIComponent(live.split('?&body=')[1]);
+    // Live text: asks for the handle once (prompt), keeps it only in this browser, builds the sms: link at tap time
+    const prompts = [];
+    a.removeAllListeners('dialog');
+    a.on('dialog', d => { if (d.type() === 'prompt') { prompts.push(d.message()); d.accept(prompts.length === 1 ? '@Pig-Ent_Nick' : '@NewHandle'); } else d.accept(); });
+    await a.evaluate(() => { window.__smsHrefs = []; window.__cfpSmsSpy = h => window.__smsHrefs.push(h); });
+    const liveBtn = () => a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' }).locator('button[data-live]');
+    assert.ok(await liveBtn().isEnabled());
+    assert.equal(await a.locator('#adminContent').getByText('Venmo handle', { exact: false }).count(), 0, 'no Venmo handle field in Admin');
+    await liveBtn().click();
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /saved only on this device/);
+    let hrefs = await a.evaluate(() => window.__smsHrefs);
+    assert.equal(hrefs.length, 1);
+    assert.match(hrefs[0], /^sms:\+14045551234\?&body=/);
+    const liveBody = decodeURIComponent(hrefs[0].split('?&body=')[1]);
     const link = 'http://localhost:5055/?k=' + INVITE;
     assert.equal(liveBody, 'The field is set, the brackets are live! 🏈 Here\'s your link: ' + link + '\n\n' +
       'How it works: pick the winner of all 11 games in the 12-team playoff, first round through the title game. Scoring is 1 / 2 / 4 / 8 points per correct pick by round. Up to 5 brackets per person.\n\n' +
@@ -430,9 +434,25 @@ describe('app against the emulators', () => {
       'Picks lock at the first kickoff, ' + await a.evaluate(() => { const d = new Date(Date.parse(document.getElementById('inpDeadline').value)), et = { timeZone: 'America/New_York' }; return d.toLocaleDateString('en-US', { ...et, month: 'short', day: 'numeric' }) + ' at ' + d.toLocaleTimeString('en-US', { ...et, hour: 'numeric', minute: '2-digit' }) + ' ET'; }) +
       '. After that everyone\'s picks are revealed and the leaderboard goes live. Tiebreaker: your guess for total combined points in the title game, closest without going over.\n\nTrash talk is encouraged. Good luck!');
     assert.match(liveBody, /Picks lock at the first kickoff, [A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d{2} [AP]M ET\./);
+    // stored only on this device: localStorage yes; Firestore and the page no
+    assert.equal(await a.evaluate(() => localStorage.getItem('cfp:adminVenmoHandle')), 'Pig-Ent_Nick');
+    assert.deepEqual((await dbDocs('secrets')).map(d => d.id), ['invite'], 'nothing new in secrets');
+    for (const c of ['config', 'secrets', 'leaderboard', 'inviteRequests', 'members']) assert.ok(!JSON.stringify(await dbDocs(c)).includes('Pig-Ent_Nick'), 'handle not in ' + c);
+    assert.ok(!(await a.content()).includes('Pig-Ent_Nick'), 'handle not in the page');
+    // second tap: no prompt, same handle
+    await liveBtn().click();
+    assert.equal(prompts.length, 1);
+    hrefs = await a.evaluate(() => window.__smsHrefs);
+    assert.ok(decodeURIComponent(hrefs[1]).includes('Venmo it to @Pig-Ent_Nick '));
+    // "change handle" edits it
+    await a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' }).locator('[data-changehandle]').click();
+    assert.equal(prompts.length, 2);
+    assert.equal(await a.evaluate(() => localStorage.getItem('cfp:adminVenmoHandle')), 'NewHandle');
+    await liveBtn().click();
+    hrefs = await a.evaluate(() => window.__smsHrefs);
+    assert.ok(decodeURIComponent(hrefs[2]).includes('Venmo it to @NewHandle '));
     assert.equal((await dbDocs('inviteRequests')).find(r => r.name === 'Jamie Fox').contacted, false, 'Live text does not mark contacted');
-    await a.fill('#inpVenmoHandle', ''); await a.click('#btnSaveVenmo');
-    await waitFor(a, () => /Cleared/.test(document.getElementById('venmoMsg').textContent));
+    a.removeAllListeners('dialog'); a.on('dialog', d => d.accept());
     const href = await row.locator('a[data-sms]').getAttribute('href');
     assert.match(href, /^sms:\+14045551234\?&body=/);
     const body = decodeURIComponent(href.split('?&body=')[1]);
