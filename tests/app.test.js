@@ -67,8 +67,9 @@ describe('app against the emulators', () => {
     assert.equal(await text(page, '#youreIn'), 'You’re in!');
     assert.equal(await text(page, '#announcingMsg'), 'The 12 teams are being announced. Check back in a few minutes.');
     assert.ok(await page.locator('#invite').isVisible(), 'invite box shown while the teams are announced');
-    for (const sel of ['#bracketPick', '#mybracket', '#chatList', '#trashtalk', '#lbTable', '#leaderboard'])
+    for (const sel of ['#bracketPick', '#mybracket', '#lbTable', '#leaderboard'])
       assert.equal(await page.locator(sel).count(), 0, sel + ' must not be in the DOM');
+    assert.equal(await page.locator('#chatLandingSlot #trashtalk').count(), 1, 'members get Trash Talk before entries open');
     assert.ok(await page.locator('#rules').isVisible());
     await page.context().close();
   });
@@ -302,8 +303,9 @@ describe('app against the emulators', () => {
     await waitFor(page, () => document.querySelectorAll('#cdBoxes > div').length === 4);
     assert.deepEqual(await page.locator('#cdBoxes small').allTextContents(), ['Days', 'Hours', 'Minutes', 'Seconds']);
     assert.match(await text(page, '#landNote'), /^You’re in\. The bracket opens .+ ET\. Invite friends below\.$/);
-    for (const sel of ['#bracketPick', '#mybracket', '#chatList', '#trashtalk', '#lbTable', '#leaderboard', '#statusBanner:not([hidden])'])
+    for (const sel of ['#bracketPick', '#mybracket', '#lbTable', '#leaderboard', '#statusBanner:not([hidden])'])
       assert.equal(await page.locator(sel).count(), 0, sel + ' must not be rendered');
+    assert.equal(await page.locator('#chatLandingSlot #trashtalk').count(), 1, 'members get Trash Talk under the countdown');
     assert.equal(await page.locator('.topnav a[data-live]:not([hidden])').count(), 0, 'live nav links hidden');
     const pts = await page.evaluate(() => [...document.querySelectorAll('#ptsTable tbody tr')].map(tr => [...tr.cells].map(c => c.textContent)));
     assert.deepEqual(pts, [
@@ -549,6 +551,45 @@ describe('app against the emulators', () => {
     const c = await check(live);
     assert.ok(c.loaded && c.above && c.shown === 120, JSON.stringify(c));
     await live.context().close();
+  });
+
+  test('Trash Talk before entries open: members read + post under the countdown; non-members get none; at launch it moves into the live layout with its messages', async () => {
+    const t0 = Date.now();
+    await setConfig(env, OPEN, { launch: 120e3 });
+    await env.withSecurityRulesDisabled(async ctx => { for (const x of (await getDocs(collection(ctx.firestore(), 'chat'))).docs) await deleteDoc(x.ref); });
+    // non-member: no chat in the page, no nav link
+    const out = await openPage(undefined, { k: null, expect: 'landing' });
+    assert.equal(await out.locator('#trashtalk, #chatList, #btnShowChat').count(), 0);
+    assert.ok(await out.locator('.topnav a[data-sec="trashtalk"]').isHidden());
+    assert.ok(await out.locator('#requestInvite').isVisible());
+    await out.context().close();
+
+    // member before launch (fake clock so the launch can arrive without waiting)
+    const m = await openPage(undefined, { expect: 'landing', beforeGoto: p => p.clock.install({ time: t0 }) });
+    assert.equal(await m.evaluate(() => document.body.dataset.phase), 'prelaunch');
+    const order = await m.evaluate(() => [...document.body.querySelectorAll('#landing, #chatLandingSlot, #rules, #invite')].filter(e => !e.hidden).map(e => e.id));
+    assert.deepEqual(order, ['landing', 'chatLandingSlot', 'rules', 'invite'], 'chat sits below the countdown');
+    assert.ok(await m.locator('.topnav a[data-sec="trashtalk"]').isVisible());
+    await m.click('#btnShowChat');
+    await m.fill('#chatAuthor', 'Early Bird'); await m.locator('#chatAuthor').dispatchEvent('change');
+    await m.fill('#chatText', 'Counting down already');
+    await m.click('#chatSend');
+    await waitFor(m, () => /Counting down already/.test(document.getElementById('chatList').textContent));
+    const msgs = await dbDocs('chat');
+    assert.equal(msgs.length, 1); assert.equal(msgs[0].author, 'Early Bird');
+    await m.evaluate(() => { document.getElementById('trashtalk').__same = 'same element'; window.__noReload = 'same page'; });
+
+    // launch time arrives: full layout, same chat element (history + listener kept), no reload
+    await m.clock.setSystemTime(t0 + 125e3);
+    await waitFor(m, () => document.body.dataset.view === 'site' && !!document.querySelector('.toprow #trashtalk'), undefined, { timeout: 10000 });
+    const after = await m.evaluate(() => { const el = document.getElementById('trashtalk');
+      return { same: el.__same, reload: window.__noReload, inRow: el.parentElement.classList.contains('toprow'), withLb: !!el.parentElement.querySelector('#leaderboard'),
+        open: !el.classList.contains('chat-closed'), text: document.getElementById('chatList').textContent, author: document.getElementById('chatAuthor').value, form: !!document.getElementById('bracketPick') }; });
+    assert.deepEqual({ ...after, text: /Counting down already/.test(after.text) },
+      { same: 'same element', reload: 'same page', inRow: true, withLb: true, open: true, text: true, author: 'Early Bird', form: true });
+    assert.equal(await m.locator('#chatLandingSlot #trashtalk').count(), 0);
+    await m.context().close();
+    await env.withSecurityRulesDisabled(async ctx => { for (const x of (await getDocs(collection(ctx.firestore(), 'chat'))).docs) await deleteDoc(x.ref); });
   });
 
   test('no code = landing only (even after launch); a wrong code is refused and not remembered', async () => {
