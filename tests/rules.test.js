@@ -332,6 +332,15 @@ describe('chat', () => {
     await assertFails(getDocs(collection(nobody(), 'chat')));
     await assertFails(addDoc(collection(outsider(), 'chat'), chat()));
   });
+  test('before entries open: joined members can read and post; signed-out visitors and non-members cannot read', async () => {
+    await setConfig(OPEN); await setLaunch(3 * 86400e3);    // launch is days away
+    const db = await member('early');
+    await assertSucceeds(addDoc(collection(db, 'chat'), chat({ text: 'early trash talk' })));
+    await assertSucceeds(getDocs(query(collection(db, 'chat'))));
+    await assertFails(getDocs(collection(nobody(), 'chat')));
+    await assertFails(getDocs(collection(outsider('o5'), 'chat')));
+    await assertFails(addDoc(collection(outsider('o5'), 'chat'), chat()));
+  });
   test('rejects bad messages', async () => {
     const db = await member();
     await assertFails(addDoc(collection(nobody(), 'chat'), chat()));

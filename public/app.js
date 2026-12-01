@@ -372,15 +372,17 @@ function onStateChange(){
   document.body.dataset.view = v; document.body.dataset.phase = p; document.body.dataset.member = memberState;
   if(v === 'site' && !mounted) mountLive();
   if(v !== 'site' && mounted) unmountLive();
+  if(wantChat() && !chatMounted) mountChat();
+  if(!wantChat() && chatMounted) unmountChat();
+  placeChat();
   placeRules();
   renderNav(); renderLanding(); updateBanner(); renderAdminPreview(); renderInvitePanel(); renderRequestCard();
   if(mounted){
     renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
     updateProgress();
     renderLbPanel();
-    syncChatListener();
-    renderChat();
   }
+  if(chatMounted){ syncChatListener(); renderChat(); }
   lastPhase = p;
   syncTicker();
 }
@@ -410,6 +412,7 @@ function placeRules(){
 }
 function renderNav(){
   document.querySelectorAll('.topnav a[data-live]').forEach(a => { a.hidden = !mounted; });
+  document.querySelectorAll('.topnav a[data-chat]').forEach(a => { a.hidden = !chatMounted; });
 }
 function renderAdminPreview(){
   const p = phase(), el = $('adminPreview');
@@ -513,13 +516,65 @@ function mountLive(){
 }
 function unmountLive(){
   detachLeaderboard();
-  if(chatUnsub){ chatUnsub(); chatUnsub = null; }
+  if(chatMounted) moveChat($('chatLandingSlot'));   // the chat lives on outside the live site
   if(paneIO){ paneIO.disconnect(); paneIO = null; }
-  ['leaderboard','trashtalk','mybracket'].forEach(id => { const el = $(id); if(el) navIO.unobserve(el); onScreen.delete(id); });
+  ['leaderboard','mybracket'].forEach(id => { const el = $(id); if(el) navIO.unobserve(el); onScreen.delete(id); });
   $('liveMount').innerHTML = '';
-  mounted = false; lbInView = false; chatOpen = false;
-  chatDocs = null; chatFirstPaint = true; lbMeta = null; lbPages = {}; lbEntries = [];
-  bracketPickEl = chatList = chatAuthorEl = chatTextEl = null;
+  mounted = false; lbInView = false;
+  lbMeta = null; lbPages = {}; lbEntries = [];
+  bracketPickEl = null;
+}
+
+/* ---- Trash Talk element: created once for a member/admin, moved between the countdown page and the live layout ---- */
+let chatMounted = false;
+function wantChat(){
+  const v = view();
+  return (isAdmin && v === 'site') || (memberState === 'member' && (v === 'landing' || v === 'site'));
+}
+function mountChat(){
+  $('chatLandingSlot').appendChild($('chatTpl').content.cloneNode(true));
+  chatMounted = true;
+  chatList = $('chatList'); chatAuthorEl = $('chatAuthor'); chatTextEl = $('chatText');
+  chatList.addEventListener('click', e => { if(e.target.closest('#btnShowChat')) setChatOpen(true); });
+  $('btnHideChat').onclick = () => setChatOpen(false);
+  chatList.addEventListener('click', async e => {
+    const btn = e.target.closest('.cm-del');
+    if(!btn || !isAdmin) return;
+    if(!confirm('Delete this message?')) return;
+    try{ await deleteDoc(doc(db, 'chat', btn.dataset.id)); }
+    catch(err){ $('chatErr').textContent = 'Delete failed: ' + errText(err); }
+  });
+  chatAuthorEl.value = lsGet(AUTHOR_KEY) || '';
+  chatAuthorEl.addEventListener('change', () => {
+    const v = chatAuthorEl.value.trim().slice(0, 40);
+    chatAuthorEl.value = v;
+    lsSet(AUTHOR_KEY, v);
+  });
+  chatTextEl.addEventListener('input', () => {
+    const n = chatTextEl.value.length;
+    $('chatCount').textContent = n > CHAT_MAX_LEN - 60 ? (CHAT_MAX_LEN - n) + ' left' : '';
+  });
+  $('chatForm').addEventListener('submit', sendChat);
+  navIO.observe($('trashtalk'));
+}
+function unmountChat(){
+  if(chatUnsub){ chatUnsub(); chatUnsub = null; }
+  const el = $('trashtalk');
+  if(el){ navIO.unobserve(el); el.remove(); }
+  onScreen.delete('trashtalk');
+  chatMounted = false; chatOpen = false; chatDocs = null; chatFirstPaint = true;
+  chatList = chatAuthorEl = chatTextEl = null;
+}
+function moveChat(target){   // keeps the live listener, the messages and the reader's scroll position
+  const el = $('trashtalk');
+  if(!el || !target || el.parentElement === target) return;
+  const top = chatList ? chatList.scrollTop : 0;
+  target.appendChild(el);
+  if(chatList) chatList.scrollTop = top;
+}
+function placeChat(){
+  if(!chatMounted) return;
+  moveChat(mounted ? $('liveMount').querySelector('.toprow') : $('chatLandingSlot'));
 }
 
 function wireLive(){
@@ -565,29 +620,7 @@ function wireLive(){
   $('btnPrintLb').onclick = () => { if(lbDetailCurrent) printBrackets([lbDetailCurrent]); };
   $('btnCloseLbDetail').onclick = () => { $('lbDetailWrap').style.display = 'none'; };
 
-  // Trash Talk
-  chatList = $('chatList'); chatAuthorEl = $('chatAuthor'); chatTextEl = $('chatText');
-  chatList.addEventListener('click', e => { if(e.target.closest('#btnShowChat')) setChatOpen(true); });
-  $('btnHideChat').onclick = () => setChatOpen(false);
-  chatList.addEventListener('click', async e => {
-    const btn = e.target.closest('.cm-del');
-    if(!btn || !isAdmin) return;
-    if(!confirm('Delete this message?')) return;
-    try{ await deleteDoc(doc(db, 'chat', btn.dataset.id)); }
-    catch(err){ $('chatErr').textContent = 'Delete failed: ' + errText(err); }
-  });
-  chatAuthorEl.value = lsGet(AUTHOR_KEY) || '';
   ['inpName','inpBn'].forEach(id => $(id).addEventListener('change', syncChatAuthorDefault));
-  chatAuthorEl.addEventListener('change', () => {
-    const v = chatAuthorEl.value.trim().slice(0, 40);
-    chatAuthorEl.value = v;
-    lsSet(AUTHOR_KEY, v);
-  });
-  chatTextEl.addEventListener('input', () => {
-    const n = chatTextEl.value.length;
-    $('chatCount').textContent = n > CHAT_MAX_LEN - 60 ? (CHAT_MAX_LEN - n) + ' left' : '';
-  });
-  $('chatForm').addEventListener('submit', sendChat);
 
   // Listeners attach only while their panel is on screen and the tab is visible
   paneIO = new IntersectionObserver(entries => entries.forEach(en => {
@@ -595,8 +628,7 @@ function wireLive(){
     // Trash Talk is not tied to scrolling: it loads only after a tap on "Show Trash Talk" (see chatOpen).
   }));
   paneIO.observe($('leaderboard'));
-  if(isAdmin) setChatOpen(true);
-  ['leaderboard','trashtalk','mybracket'].forEach(id => navIO.observe($(id)));
+  ['leaderboard','mybracket'].forEach(id => navIO.observe($(id)));
 }
 
 /* =====================================================================
@@ -1007,8 +1039,8 @@ let chatDocs = null, chatUnsub = null, chatOpen = false, lastSentAt = 0, chatFir
 const AUTHOR_KEY = 'cfp:chatAuthor';
 
 function syncChatListener(){
-  if(mounted && isAdmin && !chatOpen) setChatOpen(true, false);   // the admin keeps the full chat open
-  const want = mounted && chatOpen && !document.hidden;
+  if(chatMounted && isAdmin && !chatOpen) setChatOpen(true, false);   // the admin keeps the full chat open
+  const want = chatMounted && chatOpen && !document.hidden;
   if(want && !chatUnsub){
     $('chatStatus').textContent = ''; $('chatErr').textContent = '';
     chatUnsub = onSnapshot(query(collection(db, 'chat'), orderBy('ts', 'desc'), limit(isAdmin ? CHAT_LIMIT_ADMIN : CHAT_LIMIT)), snap => {
@@ -1017,7 +1049,7 @@ function syncChatListener(){
     }, e => {
       console.error('chat listener', e);
       chatUnsub = null;
-      if(!mounted) return;
+      if(!chatMounted) return;
       $('chatStatus').textContent = 'offline';
       $('chatErr').textContent = 'Could not load the chat: ' + errText(e);
     });
@@ -1033,7 +1065,7 @@ function rankLookup(){   // decorative: exact bracket-name / entrant-name match,
 }
 function setChatOpen(open, sync = true){
   chatOpen = open;
-  if(mounted){
+  if(chatMounted){
     $('chatCompose').hidden = !open;
     $('trashtalk').classList.toggle('chat-closed', !open);
     $('btnHideChat').hidden = !open || isAdmin;
@@ -1048,7 +1080,7 @@ function setChatOpen(open, sync = true){
   if(sync) syncChatListener();
 }
 function renderChat(){
-  if(!chatDocs || !mounted || !chatOpen) return;
+  if(!chatDocs || !chatMounted || !chatOpen) return;
   const atBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 60;
   if(!chatDocs.length){
     chatList.innerHTML = '<div class="chat-empty">No trash talk yet. Say something.</div>';

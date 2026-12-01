@@ -109,6 +109,10 @@
   .reqsum{ cursor:pointer; list-style:none; } .reqsum::-webkit-details-marker{ display:none; }
   .reqsum .sec{ font-family:'Oswald',sans-serif; text-transform:uppercase; font-size:14px; color:var(--gold-bright); letter-spacing:.06em; }
   .dup{ display:inline-block; margin-left:6px; background:#ff9b8a; color:var(--navy); border-radius:8px; padding:0 6px; font-size:11px; font-weight:700; }
+  .chat-landing-slot{ max-width:760px; margin:0 auto; padding:0 20px; }
+  .chat-landing-slot #trashtalk{ margin-top:22px; height:60vh; min-height:380px; }
+  .chat-landing-slot #trashtalk.chat-closed{ height:auto; min-height:0; }
+  .chat-landing-slot #trashtalk.chat-closed .pane-body{ padding:22px 16px; }
   .btn.danger{ color:#ff9b8a; border-color:rgba(255,155,138,.5); }
   .banner{ max-width:680px; margin:20px auto 0; padding:14px 18px; border-radius:10px; text-align:center; font-size:14.5px;
     background:rgba(240,192,64,0.12); border:1px solid rgba(240,192,64,0.45); color:var(--gold-bright); }
@@ -261,6 +265,7 @@
     .setgrid{ grid-template-columns:1fr; }
     .paystats{ grid-template-columns:repeat(2, minmax(0,1fr)); }
     .reqgrid{ grid-template-columns:1fr; }
+    .chat-landing-slot{ padding:0 12px; }
     .reqcard{ margin:18px 12px 0; }
     .landing{ padding:0 12px; }
     .adminpreview{ margin:12px 12px 0; }
@@ -342,7 +347,7 @@
 <nav class="topnav" aria-label="Sections">
   <div class="navin">
     <a href="#leaderboard" data-sec="leaderboard" data-live hidden>Leaderboard</a>
-    <a href="#trashtalk" data-sec="trashtalk" data-live hidden>Trash Talk</a>
+    <a href="#trashtalk" data-sec="trashtalk" data-chat hidden>Trash Talk</a>
     <a href="#mybracket" data-sec="mybracket" data-live hidden>My Bracket</a>
     <a href="#rules" data-sec="rules">Rules</a>
     <a href="#admin" data-sec="admin" class="navadmin">Admin</a>
@@ -353,6 +358,8 @@
 
 <!-- Landing: countdown / "field being announced" / invite-only message. Shown whenever the live site isn't. -->
 <section id="landing" class="landing" hidden aria-live="polite"></section>
+
+<div id="chatLandingSlot" class="chat-landing-slot"></div>
 
 <!-- "Want in?" request card: visitors without an invite (and the admin, as a preview). Does NOT grant access. -->
 <section id="requestInvite" class="reqcard" hidden aria-labelledby="reqTitle">
@@ -441,24 +448,7 @@
     </div>
   </section>
 
-  <!-- ============ TRASH TALK ============ -->
-  <section id="trashtalk" class="pane chat-closed">
-    <div class="pane-head"><h2>Trash <span>Talk</span></h2><span class="small" id="chatStatus"></span><button class="btn btn-ghost btn-sm" id="btnHideChat" hidden>Hide</button></div>
-    <div class="pane-body chat-list" id="chatList">
-      <div class="chat-empty" id="chatGate">
-        <button class="btn btn-primary" id="btnShowChat">Show Trash Talk</button>
-        <div class="small" style="margin-top:8px;">Loads the latest messages and keeps them live while it’s open.</div>
-      </div>
-    </div>
-    <div class="chat-compose" id="chatCompose" hidden>
-      <label class="chat-as">Posting as <input id="chatAuthor" maxlength="40" placeholder="your name"></label>
-      <form class="chat-form" id="chatForm" autocomplete="off">
-        <input id="chatText" maxlength="280" placeholder="Talk your trash…" aria-label="Message">
-        <button class="btn btn-primary" id="chatSend" type="submit">Send</button>
-      </form>
-      <div class="chat-meta"><span class="err" id="chatErr"></span><span class="cnt" id="chatCount"></span></div>
-    </div>
-  </section>
+
 </div>
 
 <div id="lbDetailWrap" class="secwrap" style="display:none;">
@@ -504,6 +494,28 @@
   <button class="btn btn-primary btn-bottom-save" id="btnSaveBottom">Save My Bracket</button>
   <div class="msg msg-bottom" id="saveMsgBottom"></div>
 </section>
+</template>
+
+<!-- Trash Talk: put on the page for joined members (and the admin) only. Before entries open it sits under the countdown;
+     once the bracket is live the same element moves into the right-hand column, keeping its messages and scroll. -->
+<template id="chatTpl">
+  <section id="trashtalk" class="pane chat-closed">
+    <div class="pane-head"><h2>Trash <span>Talk</span></h2><span class="small" id="chatStatus"></span><button class="btn btn-ghost btn-sm" id="btnHideChat" hidden>Hide</button></div>
+    <div class="pane-body chat-list" id="chatList">
+      <div class="chat-empty" id="chatGate">
+        <button class="btn btn-primary" id="btnShowChat">Show Trash Talk</button>
+        <div class="small" style="margin-top:8px;">Loads the latest messages and keeps them live while it’s open.</div>
+      </div>
+    </div>
+    <div class="chat-compose" id="chatCompose" hidden>
+      <label class="chat-as">Posting as <input id="chatAuthor" maxlength="40" placeholder="your name"></label>
+      <form class="chat-form" id="chatForm" autocomplete="off">
+        <input id="chatText" maxlength="280" placeholder="Talk your trash…" aria-label="Message">
+        <button class="btn btn-primary" id="chatSend" type="submit">Send</button>
+      </form>
+      <div class="chat-meta"><span class="err" id="chatErr"></span><span class="cnt" id="chatCount"></span></div>
+    </div>
+  </section>
 </template>
 
 <!-- ============ ADMIN ============ -->
