@@ -18,7 +18,7 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
   await m.click('#btnMakeCode'); await waitFor(m, () => document.querySelectorAll('#invList li').length === 2);
   const f = await open(vp, null); await f.goto(link + '&emulator'); await waitFor(f, () => document.body.dataset.view === 'site'); await f.context().close();
   await m.click('#inviteBox summary'); await m.click('#inviteBox summary');
-  await waitFor(m, () => /used by a friend/.test(document.getElementById('invList').textContent));
+  await waitFor(m, () => /Joined/.test(document.getElementById('invList').textContent));
   await m.locator('#invite').screenshot({ path: `${OUT}invite-panel-${vp.width}.png` });
   await m.context().close();
 }

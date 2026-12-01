@@ -725,7 +725,8 @@ describe('app against the emulators', () => {
     await owner.click('#btnMakeCode');
     await waitFor(owner, () => !!document.getElementById('invNewLink').value);
     const link = await owner.inputValue('#invNewLink');
-    const code = await text(owner, '#invNewCode');
+    const code = new globalThis.URL(link).searchParams.get('k');   // the code is only in the link now
+    assert.equal(await owner.locator('#invNewCode, #invNew code, #invList code').count(), 0, 'no raw code shown');
     assert.match(code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{12}$/);
     assert.match(link, /\/\?k=[A-Z0-9]{12}&by=.+$/);
     const toLocal = l => l + '&emulator';
@@ -747,7 +748,10 @@ describe('app against the emulators', () => {
     assert.equal(await third.locator('#bracketPick').count(), 0);
 
     await owner.click('#inviteBox summary'); await owner.click('#inviteBox summary');   // close + reopen reloads the list
-    await waitFor(owner, () => /used by a friend/.test(document.getElementById('invList').textContent));
+    await waitFor(owner, () => /Joined/.test(document.getElementById('invList').textContent));
+    assert.deepEqual(await owner.locator('#invList li').allTextContents(), ['Friend 1Joined'], 'labelled Friend N, no raw code');
+    assert.match(await text(owner, '#invIntro'), /^Each link works for one friend\. You can make up to 10\.$/);
+    assert.equal(await text(owner, '#invNew .small'), 'Send this link to one friend:');
     await Promise.all([owner.context().close(), friend.context().close(), third.context().close()]);
   });
 
@@ -943,7 +947,7 @@ describe('app against the emulators', () => {
     await f.goto(link + '&emulator');
     await waitFor(f, () => !!document.getElementById('youreIn'));
     assert.ok(await f.locator('#invite').isVisible(), 'the friend can invite too');
-    const code = await text(a, '#invNewCode');
+    const code = new globalThis.URL(link).searchParams.get('k');
     const joined = (await dbDocs('codes')).find(d => d.id === code);
     assert.ok(joined.usedBy);
     assert.equal((await dbDocs('members')).find(m => m.id === joined.usedBy).invitedBy, joined.owner);
