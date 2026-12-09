@@ -11,7 +11,8 @@ const ADMIN_EMAIL = 'nickydollars@gmail.com';   // also enforced in firestore.ru
 const DEFAULT_DEADLINE = '2026-12-18T20:00:00-05:00'; // first kickoff (Fri Dec 18, 8pm ET)
 const DEFAULT_OPENS_AT = '2026-12-06T12:00:00-05:00'; // countdown target until the admin saves config/launch
 const PTS = { R1:1, QF:2, SF:4, F:8 };         // points per correct game, by round
-const MAX_BRACKETS = 5;                        // brackets one Venmo account may enter (rules allow slot 1-5)
+const MAX_BRACKETS = 5;                        // brackets one Venmo handle may enter by default (also 5 in firestore.rules)
+const MAX_BRACKET_LIMIT = 50;                  // highest per-handle limit the admin can set in bracketLimits (also in the rules)
 const ENTRY_FEE = 20;                          // $ per bracket — only shown in the Admin payments table, never on public pages
 const CHAT_LIMIT = 10, CHAT_LIMIT_ADMIN = 50, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;   // members see the newest 10; the admin 50 (moderation)
 
@@ -209,10 +210,14 @@ function renderBracket(container, picks, opts){
    Storage — Firestore. Document ids for brackets/payments are a hash of
    (venmo slug + slot), so handles never appear in public ids.
    ===================================================================== */
-async function bracketId(venmoS, slot){
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(venmoS + ':' + slot));
-  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2,'0')).join('').slice(0, 32);
+async function sha256Hex(s){
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2,'0')).join('');
 }
+async function bracketId(venmoS, slot){ return (await sha256Hex(venmoS + ':' + slot)).slice(0, 32); }
+/* bracketLimits/{sha256(slug + ':limit')} { handle, limit }: a per-handle bracket limit set by the admin.
+   Hashed id, so a page can only look up the handle typed into it; the rules forbid listing them. */
+const limitDocId = venmoS => sha256Hex(venmoS + ':limit');
 /* Display label for a bracket: its own name, or "Bracket <slot>" when it has none.
    Older saves stored the person's name (or "Name #2") as the bracket name; treat those as unnamed. */
 function bracketLabel(d){
@@ -645,16 +650,30 @@ function setSaveMsg(cls, text){
   top.className = cls; top.textContent = text;
   if(bottom){ bottom.className = cls + ' msg-bottom'; bottom.textContent = text; }
 }
-/* One Venmo account can own up to MAX_BRACKETS brackets, in slots 1..MAX_BRACKETS. */
+/* One Venmo handle can own up to MAX_BRACKETS brackets (slots 1..MAX_BRACKETS), or its own limit from bracketLimits. */
 let currentSlot = null;      // null = a new, unsaved bracket
 let currentVenmoSlug = null; // the Venmo the open bracket belongs to
 function venmoSlug(){ return slug($('inpVenmo').value); }
 
-async function fetchMyBrackets(vs){   // MAX_BRACKETS single-document reads, by id
-  const slots = Array.from({length:MAX_BRACKETS}, (_,i) => i+1);
+async function fetchBracketLimit(vs){   // one read: this handle's limit, or MAX_BRACKETS when it has none
+  const snap = await getDoc(doc(db, 'bracketLimits', await limitDocId(vs)));
+  const n = snap.exists() ? snap.data().limit : null;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_BRACKET_LIMIT ? n : MAX_BRACKETS;
+}
+async function readSlots(vs, from, to){   // one single-document read per slot, by id
+  const slots = Array.from({length:Math.max(0, to - from + 1)}, (_,i) => from + i);
   const ids = await Promise.all(slots.map(s => bracketId(vs, s)));
   const snaps = await Promise.all(ids.map(id => getDoc(doc(db, 'brackets', id))));
-  return snaps.filter(s => s.exists()).map(s => ({id:s.id, ...s.data(), venmoSlug:vs})).sort((a,b) => a.slot - b.slot);
+  return snaps.filter(s => s.exists()).map(s => ({id:s.id, ...s.data(), venmoSlug:vs}));
+}
+/* The handle's brackets, sorted by slot, with .limit = how many it may have. Slots 1..5 are read alongside the
+   limit (6 reads); only a handle with a higher limit reads slots 6..limit too. */
+async function fetchMyBrackets(vs){
+  const [limit, first] = await Promise.all([fetchBracketLimit(vs), readSlots(vs, 1, MAX_BRACKETS)]);
+  const rest = limit > MAX_BRACKETS ? await readSlots(vs, MAX_BRACKETS + 1, limit) : [];
+  const recs = first.concat(rest).sort((a,b) => a.slot - b.slot);
+  recs.limit = limit;
+  return recs;
 }
 let myRecs = [];
 function renderMyList(){
@@ -712,7 +731,8 @@ async function saveBracket(){
       try{ existing = await fetchMyBrackets(vs); }
       catch(e){ setSaveMsg('msg err', 'Could not check your existing brackets — please try again.'); return; }
       const used = new Set(existing.map(r => r.slot));
-      if(used.size >= MAX_BRACKETS){ setSaveMsg('msg err', 'That Venmo already has ' + MAX_BRACKETS + ' brackets — the maximum. Use "Find My Brackets" to edit one.'); return; }
+      const limit = existing.limit || MAX_BRACKETS;
+      if(used.size >= limit){ setSaveMsg('msg err', 'That Venmo already has ' + limit + ' bracket' + (limit === 1 ? '' : 's') + ' — the maximum. Use "Find My Brackets" to edit one.'); return; }
       slot = 1; while(used.has(slot)) slot++;
     }
     const id = await bracketId(vs, slot);
@@ -1341,8 +1361,65 @@ async function loadSettings(){
     $('chkInvitesPaused').checked = !!d.memberInvitesPaused;
     $('chkStopAtDeadline').checked = !!d.stopInvitesAtDeadline;
     showPotSetting = d.showPotPublicly !== false; $('chkShowPot').checked = showPotSetting;
+    loadBracketLimits(d.bracketLimitsSeeded === true);
   }catch(e){ setMsg('settingsMsg', false, 'Could not load: ' + errText(e)); }
 }
+
+/* ---- Higher bracket limit for specific Venmo handles (bracketLimits, admin only) ---- */
+const SEED_LIMITS = [{handle:'john-wilson-95', limit:30}];   // added once, the first time the admin opens Pool settings
+let bracketLimits = [];
+async function loadBracketLimits(seeded){
+  setMsg('limitsMsg', null, 'Loading...');
+  try{
+    if(!seeded){   // one-time seed; config/settings.bracketLimitsSeeded stops it coming back after a removal
+      for(const x of SEED_LIMITS){
+        const id = await limitDocId(x.handle);
+        if(!(await getDoc(doc(db, 'bracketLimits', id))).exists()) await setDoc(doc(db, 'bracketLimits', id), x);
+      }
+      await setDoc(doc(db, 'config', 'settings'), {bracketLimitsSeeded:true}, {merge:true});
+    }
+    const snap = await getDocs(collection(db, 'bracketLimits'));
+    bracketLimits = snap.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => String(a.handle).localeCompare(String(b.handle)));
+  }catch(e){ setMsg('limitsMsg', false, 'Could not load: ' + errText(e)); return; }
+  drawBracketLimits();
+  setMsg('limitsMsg', null, '');
+}
+function drawBracketLimits(){
+  const ul = $('limitsList');
+  ul.innerHTML = bracketLimits.length ? bracketLimits.map(x =>
+    '<li><b>@' + esc(x.handle) + '</b><span>up to ' + esc(x.limit) + ' brackets</span>' +
+    '<button class="btn btn-ghost btn-sm" data-limedit="' + esc(x.id) + '">Edit</button>' +
+    '<button class="btn btn-ghost btn-sm danger" data-limdel="' + esc(x.id) + '">Remove</button></li>').join('')
+    : '<li class="small">None. Everyone has the normal limit of ' + MAX_BRACKETS + '.</li>';
+  ul.querySelectorAll('[data-limedit]').forEach(b => b.onclick = () => {
+    const x = bracketLimits.find(y => y.id === b.dataset.limedit); if(!x) return;
+    $('inpLimitHandle').value = '@' + x.handle; $('inpLimitN').value = x.limit; $('inpLimitN').focus();
+  });
+  ul.querySelectorAll('[data-limdel]').forEach(b => b.onclick = async () => {
+    const x = bracketLimits.find(y => y.id === b.dataset.limdel); if(!x) return;
+    if(!confirm('Remove the higher limit for @' + x.handle + '? They go back to ' + MAX_BRACKETS + ' brackets. Brackets they already saved are kept and stay editable.')) return;
+    try{ await deleteDoc(doc(db, 'bracketLimits', x.id)); }
+    catch(e){ setMsg('limitsMsg', false, 'Remove failed: ' + errText(e)); return; }
+    bracketLimits = bracketLimits.filter(y => y.id !== x.id);
+    drawBracketLimits();
+    setMsg('limitsMsg', true, 'Removed @' + x.handle + '.');
+  });
+}
+$('btnSaveLimit').onclick = async function(){
+  const handle = slug($('inpLimitHandle').value);   // same normalization as the bracket page: "@John-Wilson-95" -> "john-wilson-95"
+  const n = Number($('inpLimitN').value);
+  if(!handle){ setMsg('limitsMsg', false, 'Type a Venmo handle.'); return; }
+  if(handle.length > 60){ setMsg('limitsMsg', false, 'That handle is too long.'); return; }
+  if(!Number.isInteger(n) || n < 1 || n > MAX_BRACKET_LIMIT){ setMsg('limitsMsg', false, 'The limit must be a whole number from 1 to ' + MAX_BRACKET_LIMIT + '.'); return; }
+  setMsg('limitsMsg', null, 'Saving...');
+  const id = await limitDocId(handle);
+  try{ await setDoc(doc(db, 'bracketLimits', id), {handle:handle, limit:n}); }
+  catch(e){ setMsg('limitsMsg', false, 'Save failed: ' + errText(e)); return; }
+  bracketLimits = bracketLimits.filter(y => y.id !== id).concat([{id, handle, limit:n}]).sort((a,b) => a.handle.localeCompare(b.handle));
+  drawBracketLimits();
+  $('inpLimitHandle').value = '';
+  setMsg('limitsMsg', true, 'Saved: @' + handle + ' can enter up to ' + n + ' brackets.');
+};
 $('btnSaveSettings').onclick = async function(){
   const cap = Number($('inpInviteCap').value);
   if(!Number.isInteger(cap) || cap < 0 || cap > 100){ setMsg('settingsMsg', false, 'Codes per member must be a whole number from 0 to 100.'); return; }
@@ -1640,7 +1717,7 @@ function drawPayments(flashId){
   const q = $('paySearch').value.trim().toLowerCase();
   const list = payRows
     .filter(r => payFilter === 'all' || (payFilter === 'paid') === !!r.paid)
-    .filter(r => !q || (r.name || '').toLowerCase().includes(q) || bracketLabel(r).toLowerCase().includes(q));
+    .filter(r => !q || (r.name || '').toLowerCase().includes(q) || bracketLabel(r).toLowerCase().includes(q) || (r.venmo || '').toLowerCase().includes(q));
   $('payStatus').textContent = 'Showing ' + list.length + ' of ' + total + ' bracket' + (total === 1 ? '' : 's') + ' · $' + ENTRY_FEE + ' each';
   const tbody = document.querySelector('#payTable tbody');
   tbody.innerHTML = list.map(r =>

@@ -2,6 +2,7 @@
 import { test, before, after, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, query, where, writeBatch, serverTimestamp, Timestamp } from 'firebase/firestore';
 
@@ -31,6 +32,19 @@ const otherGoogle = () => env.authenticatedContext('u2', { email: 'someone@gmail
 const picks = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
 const bracket = (over = {}) => ({ name: 'Pat Doe', bracketName: 'Chalk', slot: 1, picks, tiebreak: 54, ts: serverTimestamp(), ...over });
 const payment = (over = {}) => ({ venmo: '@pat', name: 'Pat Doe', slot: 1, bracketId: 'b1', ts: serverTimestamp(), ...over });
+// A new bracket as the page saves it: brackets/{id} + payments/{id} in one batch, id = sha256(handle slug + ':' + slot).
+const slugOf = v => String(v).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+const hid = (slug, slot) => createHash('sha256').update(slug + ':' + slot).digest('hex').slice(0, 32);
+const limitId = slug => createHash('sha256').update(slug + ':limit').digest('hex');
+const B1 = hid('pat', 1);
+function newBracket(db, over = {}, { venmo = '@pat', raw = false, id } = {}) {
+  const b = raw ? over : bracket(over);
+  id = id || hid(slugOf(venmo), b.slot);
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'brackets', id), b);
+  batch.set(doc(db, 'payments', id), payment({ venmo, slot: b.slot, bracketId: id }), { merge: true });
+  return batch.commit();
+}
 const chat = (over = {}) => ({ text: 'Your bracket is busted', author: 'Pat', ts: serverTimestamp(), ...over });
 
 before(async () => {
@@ -48,66 +62,66 @@ beforeEach(async () => {
 describe('brackets', () => {
   test('a member can create a valid bracket before the deadline', async () => {
     await setConfig(OPEN);
-    await assertSucceeds(setDoc(doc(await member(), 'brackets/b1'), bracket()));
+    await assertSucceeds(newBracket(await member()));
   });
   test('bracketName and tiebreak are optional; tiebreak may be null', async () => {
     await setConfig(OPEN);
     const db = await member();
-    await assertSucceeds(setDoc(doc(db, 'brackets/b1'), { name: 'Pat', slot: 1, picks, ts: serverTimestamp() }));
-    await assertSucceeds(setDoc(doc(db, 'brackets/b2'), bracket({ tiebreak: null })));
+    await assertSucceeds(newBracket(db, { name: 'Pat', slot: 1, picks, ts: serverTimestamp() }, { raw: true }));
+    await assertSucceeds(newBracket(db, { tiebreak: null, slot: 2 }));
   });
   test('cannot create after the deadline', async () => {
     await setConfig(LOCKED);
-    await assertFails(setDoc(doc(await member(), 'brackets/b1'), bracket()));
+    await assertFails(newBracket(await member()));
   });
   test('cannot create before config/main exists', async () => {
-    await assertFails(setDoc(doc(await member(), 'brackets/b1'), bracket()));
+    await assertFails(newBracket(await member()));
   });
   test('cannot create when not signed in, or signed in but not a member', async () => {
     await setConfig(OPEN);
-    await assertFails(setDoc(doc(nobody(), 'brackets/b1'), bracket()));
-    await assertFails(setDoc(doc(outsider(), 'brackets/b1'), bracket()));
-    await assertFails(setDoc(doc(otherGoogle(), 'brackets/b1'), bracket()));
+    await assertFails(newBracket(nobody()));
+    await assertFails(newBracket(outsider()));
+    await assertFails(newBracket(otherGoogle()));
   });
   test('cannot write extra fields, including venmo', async () => {
     await setConfig(OPEN);
     const db = await member();
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ venmo: '@pat' })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ score: 999 })));
+    await assertFails(newBracket(db, { venmo: '@pat' }));
+    await assertFails(newBracket(db, { score: 999 }));
   });
   test('validation: name, slot, tiebreak, picks size, ts', async () => {
     await setConfig(OPEN);
     const db = await member();
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ name: '' })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ name: 'x'.repeat(41) })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ bracketName: 'x'.repeat(41) })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ slot: 6 })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ slot: 0 })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ tiebreak: 54.5 })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ tiebreak: 401 })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ picks: { ...picks, extra: 1 } })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ ts: Timestamp.now() })));
+    await assertFails(newBracket(db, { name: '' }));
+    await assertFails(newBracket(db, { name: 'x'.repeat(41) }));
+    await assertFails(newBracket(db, { bracketName: 'x'.repeat(41) }));
+    await assertFails(newBracket(db, { slot: 6 }));
+    await assertFails(newBracket(db, { slot: 0 }));
+    await assertFails(newBracket(db, { tiebreak: 54.5 }));
+    await assertFails(newBracket(db, { tiebreak: 401 }));
+    await assertFails(newBracket(db, { picks: { ...picks, extra: 1 } }));
+    await assertFails(newBracket(db, { ts: Timestamp.now() }));
   });
   test('update keeps the slot and needs a fresh server ts; outsiders cannot update', async () => {
     await setConfig(OPEN);
     const db = await member();
-    await assertSucceeds(setDoc(doc(db, 'brackets/b1'), bracket()));
-    await assertSucceeds(setDoc(doc(db, 'brackets/b1'), bracket({ tiebreak: 60 })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ slot: 2 })));
-    await assertFails(updateDoc(doc(db, 'brackets/b1'), { tiebreak: 61 }));   // ts not refreshed
-    await assertFails(setDoc(doc(outsider(), 'brackets/b1'), bracket({ tiebreak: 62 })));
+    await assertSucceeds(newBracket(db));
+    await assertSucceeds(setDoc(doc(db, 'brackets/' + B1), bracket({ tiebreak: 60 })));
+    await assertFails(setDoc(doc(db, 'brackets/' + B1), bracket({ slot: 2 })));
+    await assertFails(updateDoc(doc(db, 'brackets/' + B1), { tiebreak: 61 }));   // ts not refreshed
+    await assertFails(setDoc(doc(outsider(), 'brackets/' + B1), bracket({ tiebreak: 62 })));
   });
   test('get by id: members and admin only (so Find My Brackets needs the invite), before and after lock', async () => {
     await setConfig(OPEN);
-    await setDoc(doc(await member(), 'brackets/b1'), bracket());
-    await assertSucceeds(getDoc(doc(await member('m2'), 'brackets/b1')));
+    await newBracket(await member());
+    await assertSucceeds(getDoc(doc(await member('m2'), 'brackets/' + B1)));
     await assertSucceeds(getDoc(doc(await member('m2'), 'brackets/does-not-exist')));
-    await assertSucceeds(getDoc(doc(admin(), 'brackets/b1')));
-    await assertFails(getDoc(doc(nobody(), 'brackets/b1')));
-    await assertFails(getDoc(doc(outsider(), 'brackets/b1')));
+    await assertSucceeds(getDoc(doc(admin(), 'brackets/' + B1)));
+    await assertFails(getDoc(doc(nobody(), 'brackets/' + B1)));
+    await assertFails(getDoc(doc(outsider(), 'brackets/' + B1)));
     await setConfig(LOCKED);
-    await assertSucceeds(getDoc(doc(await member('m2'), 'brackets/b1')));
-    await assertFails(getDoc(doc(outsider(), 'brackets/b1')));
+    await assertSucceeds(getDoc(doc(await member('m2'), 'brackets/' + B1)));
+    await assertFails(getDoc(doc(outsider(), 'brackets/' + B1)));
   });
   test('list: denied before the deadline; members only after; admin always', async () => {
     await setConfig(OPEN);
@@ -122,15 +136,118 @@ describe('brackets', () => {
   });
   test('only the admin can delete', async () => {
     await setConfig(OPEN);
-    await setDoc(doc(await member(), 'brackets/b1'), bracket());
-    await assertFails(deleteDoc(doc(await member(), 'brackets/b1')));
-    await assertSucceeds(deleteDoc(doc(admin(), 'brackets/b1')));
+    await newBracket(await member());
+    await assertFails(deleteDoc(doc(await member(), 'brackets/' + B1)));
+    await assertSucceeds(deleteDoc(doc(admin(), 'brackets/' + B1)));
   });
   test('admin can write after the deadline and before launch', async () => {
     await setConfig(LOCKED);
-    await assertSucceeds(setDoc(doc(admin(), 'brackets/b1'), bracket()));
+    await assertSucceeds(setDoc(doc(admin(), 'brackets/' + B1), bracket()));
     await setConfig(OPEN); await setLaunch(3600e3);
     await assertSucceeds(setDoc(doc(admin(), 'brackets/b2'), bracket()));
+  });
+});
+
+describe('brackets per Venmo handle (default 5, bracketLimits overrides)', () => {
+  const JW = 'john-wilson-95';
+  const setLimit = (handle, limit) => seed(d => setDoc(doc(d, 'bracketLimits', limitId(handle)), { handle, limit }));
+  const saveN = async (db, venmo, from, to) => { for (let s = from; s <= to; s++) await assertSucceeds(newBracket(db, { slot: s }, { venmo })); };
+
+  test('(a) a normal handle gets slots 1-5; the 6th is refused, however the write is crafted', async () => {
+    await setConfig(OPEN);
+    await setLimit(JW, 30);                                         // an override for someone else changes nothing here
+    const db = await member();
+    await saveN(db, '@pat', 1, 5);
+    await assertFails(newBracket(db, { slot: 6 }, { venmo: '@pat' }));                       // slot 6 at its proper id
+    await assertFails(newBracket(db, { slot: 3 }, { venmo: '@pat', id: 'f'.repeat(32) }));  // a free id, reusing slot 3
+    await assertFails(newBracket(db, { slot: 6 }, { venmo: '@pat', id: 'e'.repeat(32) }));
+    await assertFails(setDoc(doc(db, 'brackets', hid('pat', 6)), bracket({ slot: 6 })));      // bracket without its payment
+    await assertFails(setDoc(doc(db, 'brackets', 'anything'), bracket({ slot: 1 })));
+    // the same id but a payment naming another handle (or no handle) is refused
+    await assertFails(newBracket(db, { slot: 6 }, { venmo: '@' + JW, id: hid('pat', 6) }));
+    // the existing 5 can still be edited
+    await assertSucceeds(setDoc(doc(db, 'brackets', hid('pat', 5)), bracket({ slot: 5, tiebreak: 70 })));
+  });
+  test('(b) john-wilson-95 can go past 5 up to his limit, then is refused', async () => {
+    await setConfig(OPEN);
+    await setLimit(JW, 8);
+    const db = await member();
+    await saveN(db, '@' + JW, 1, 8);
+    await assertFails(newBracket(db, { slot: 9 }, { venmo: '@' + JW }));
+    await assertFails(newBracket(db, { slot: 51 }, { venmo: '@' + JW }));
+    await assertSucceeds(setDoc(doc(db, 'brackets', hid(JW, 7)), bracket({ slot: 7, tiebreak: 33 })));   // edit bracket 7
+    await setLimit(JW, 30);
+    await saveN(db, '@' + JW, 9, 30);
+    await assertFails(newBracket(db, { slot: 31 }, { venmo: '@' + JW }));
+  });
+  test('(b2) a limit under 5 lowers that handle only; existing brackets stay editable', async () => {
+    await setConfig(OPEN);
+    const db = await member();
+    await saveN(db, '@lowcap', 1, 3);
+    await setLimit('lowcap', 2);
+    await assertFails(newBracket(db, { slot: 4 }, { venmo: '@lowcap' }));
+    await assertSucceeds(setDoc(doc(db, 'brackets', hid('lowcap', 3)), bracket({ slot: 3, tiebreak: 1 })));
+  });
+  test('(c) members and visitors cannot create, change or delete an override, or config/settings', async () => {
+    await setConfig(OPEN);
+    await setLimit(JW, 30);
+    const db = await member();
+    for (const ctx of [db, outsider(), nobody(), otherGoogle()]) {
+      await assertFails(setDoc(doc(ctx, 'bracketLimits', limitId('pat')), { handle: 'pat', limit: 50 }));
+      await assertFails(setDoc(doc(ctx, 'bracketLimits', limitId(JW)), { handle: JW, limit: 50 }));
+      await assertFails(deleteDoc(doc(ctx, 'bracketLimits', limitId(JW))));
+      await assertFails(setDoc(doc(ctx, 'config/settings'), { bracketLimitOverrides: { pat: 50 } }, { merge: true }));
+    }
+    await assertFails(newBracket(db, { slot: 6 }, { venmo: '@pat' }));
+  });
+  test('(c2) the override list cannot be listed except by the admin; one handle can be looked up only by its exact id', async () => {
+    await setLimit(JW, 30);
+    const db = await member();
+    await assertFails(getDocs(collection(db, 'bracketLimits')));
+    await assertFails(getDocs(collection(nobody(), 'bracketLimits')));
+    await assertFails(getDoc(doc(nobody(), 'bracketLimits', limitId(JW))));
+    await assertFails(getDoc(doc(outsider(), 'bracketLimits', limitId(JW))));
+    await assertSucceeds(getDoc(doc(db, 'bracketLimits', limitId(JW))));       // the page needs this for the handle typed in
+    await assertSucceeds(getDoc(doc(db, 'bracketLimits', limitId('pat'))));    // missing doc = default 5
+    await assertSucceeds(getDocs(collection(admin(), 'bracketLimits')));
+  });
+  test('admin writes are validated: normalized handle, id = its hash, limit 1-50', async () => {
+    const a = admin();
+    await assertSucceeds(setDoc(doc(a, 'bracketLimits', limitId(JW)), { handle: JW, limit: 30 }));
+    await assertSucceeds(setDoc(doc(a, 'bracketLimits', limitId(JW)), { handle: JW, limit: 50 }));
+    await assertSucceeds(setDoc(doc(a, 'bracketLimits', limitId(JW)), { handle: JW, limit: 1 }));
+    await assertFails(setDoc(doc(a, 'bracketLimits', limitId(JW)), { handle: JW, limit: 51 }));
+    await assertFails(setDoc(doc(a, 'bracketLimits', limitId(JW)), { handle: JW, limit: 0 }));
+    await assertFails(setDoc(doc(a, 'bracketLimits', limitId(JW)), { handle: JW, limit: 7.5 }));
+    await assertFails(setDoc(doc(a, 'bracketLimits', limitId('@' + JW)), { handle: '@' + JW, limit: 30 }));
+    await assertFails(setDoc(doc(a, 'bracketLimits', limitId('John-Wilson-95')), { handle: 'John-Wilson-95', limit: 30 }));
+    await assertFails(setDoc(doc(a, 'bracketLimits', limitId('pat')), { handle: JW, limit: 30 }));   // id of another handle
+    await assertFails(setDoc(doc(a, 'bracketLimits', limitId(JW)), { handle: JW, limit: 30, note: 'x' }));
+    await assertSucceeds(deleteDoc(doc(a, 'bracketLimits', limitId(JW))));
+  });
+  test('(d) one handle\'s override does not change any other handle\'s cap', async () => {
+    await setConfig(OPEN);
+    await setLimit(JW, 30);
+    const db = await member();
+    for (const v of ['@john-wilson-9', '@john-wilson-950', '@johnwilson95', '@john_wilson_96']) {
+      await saveN(db, v, 1, 5);
+      await assertFails(newBracket(db, { slot: 6 }, { venmo: v }));
+    }
+    await assertSucceeds(newBracket(db, { slot: 6 }, { venmo: '@' + JW }));
+  });
+  test('(e) the override matches the handle however it is typed: @john-wilson-95, john-wilson-95, capitals', async () => {
+    await setConfig(OPEN);
+    await setLimit(JW, 30);
+    const db = await member();
+    await saveN(db, '@john-wilson-95', 1, 5);
+    await assertSucceeds(newBracket(db, { slot: 6 }, { venmo: '@john-wilson-95' }));
+    await assertSucceeds(newBracket(db, { slot: 7 }, { venmo: 'john-wilson-95' }));
+    await assertSucceeds(newBracket(db, { slot: 8 }, { venmo: '@John-Wilson-95' }));
+    await assertSucceeds(newBracket(db, { slot: 9 }, { venmo: 'JOHN-WILSON-95' }));
+    await assertSucceeds(newBracket(db, { slot: 10 }, { venmo: '@@ John-Wilson-95 ' }));
+    // and the same ids are the ones the page reads (slug of any spelling = john-wilson-95)
+    let ids; await seed(async d => { ids = (await getDocs(collection(d, 'brackets'))).docs.map(x => x.id).sort(); });
+    assert.deepEqual(ids, Array.from({ length: 10 }, (_, i) => hid(JW, i + 1)).sort());
   });
 });
 
@@ -139,17 +256,17 @@ describe('launch time (config/launch.opensAt)', () => {
     await setConfig(OPEN);
     const db = await member();
     await setLaunch(3600e3);
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket()));
+    await assertFails(newBracket(db));
     await assertFails(setDoc(doc(db, 'payments/b1'), payment()));
     await setLaunch(-60e3);
-    await assertSucceeds(setDoc(doc(db, 'brackets/b1'), bracket()));
+    await assertSucceeds(newBracket(db));
     await assertSucceeds(setDoc(doc(db, 'payments/b1'), payment()));
     await seed(d => deleteDoc(doc(d, 'config/launch')));
-    await assertSucceeds(setDoc(doc(db, 'brackets/b2'), bracket({ slot: 2 })));
+    await assertSucceeds(newBracket(db, { slot: 2 }));
   });
   test('launch time does not reopen entries after the deadline', async () => {
     await setConfig(LOCKED); await setLaunch(-3600e3);
-    await assertFails(setDoc(doc(await member(), 'brackets/b1'), bracket()));
+    await assertFails(newBracket(await member()));
   });
   test('config/launch and config/rules: public read, admin-only write', async () => {
     await setLaunch(3600e3);
@@ -169,15 +286,15 @@ describe('picks open only when the launch time has passed AND the field is saved
   test('launch passed but no field: no bracket or payment writes; field saved: allowed; deadline still closes', async () => {
     await setLaunch(-60e3);                                     // launch time passed, config/main not saved yet
     const db = await member();
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket()));
+    await assertFails(newBracket(db));
     await assertFails(setDoc(doc(db, 'payments/b1'), payment()));
     await setConfig(OPEN);                                      // the admin presses Save Field
-    await assertSucceeds(setDoc(doc(db, 'brackets/b1'), bracket()));
+    await assertSucceeds(newBracket(db));
     await assertSucceeds(setDoc(doc(db, 'payments/b1'), payment()));
     await setLaunch(3600e3);                                    // field saved but launch time in the future: still closed
-    await assertFails(setDoc(doc(db, 'brackets/b2'), bracket({ slot: 2 })));
+    await assertFails(newBracket(db, { slot: 2 }));
     await setLaunch(-60e3); await setConfig(LOCKED);            // after the deadline: closed again
-    await assertFails(setDoc(doc(db, 'brackets/b3'), bracket({ slot: 3 })));
+    await assertFails(newBracket(db, { slot: 3 }));
   });
 });
 
@@ -292,15 +409,15 @@ describe('payments: paid flag (admin only)', () => {
 describe('brackets before lock: no browsing other people\'s brackets', () => {
   test('members cannot list, filter or query brackets before lock (only an exact id can be fetched)', async () => {
     await setConfig(OPEN);
-    await setDoc(doc(await member('m1'), 'brackets/b1'), bracket());
+    await newBracket(await member('m1'));
     const other = await member('m2');
     await assertFails(getDocs(collection(other, 'brackets')));
     await assertFails(getDocs(query(collection(other, 'brackets'), where('name', '==', 'Pat Doe'))));
     await assertFails(getDocs(query(collection(other, 'brackets'), where('slot', '==', 1))));
-    await assertFails(getDoc(doc(outsider(), 'brackets/b1')));
+    await assertFails(getDoc(doc(outsider(), 'brackets/' + B1)));
     // Known limit, by design: an exact id (SHA-256 of a Venmo handle + slot) can be fetched by any member, so
     // Find My Brackets works on a new phone. Knowing the id means knowing that person's handle.
-    await assertSucceeds(getDoc(doc(other, 'brackets/b1')));
+    await assertSucceeds(getDoc(doc(other, 'brackets/' + B1)));
   });
 });
 
@@ -506,11 +623,11 @@ describe('early joining: before opensAt', () => {
   test('(c) members cannot create or edit a bracket or a payment before opensAt (admin still can)', async () => {
     await setConfig(OPEN);
     const db = await member('m1');
-    await setDoc(doc(db, 'brackets/b1'), bracket());          // saved while entries were open…
+    await newBracket(db);          // saved while entries were open…
     await setDoc(doc(db, 'payments/b1'), payment());
     await setLaunch(FUTURE);                                    // …then the launch moved into the future
-    await assertFails(setDoc(doc(db, 'brackets/b2'), bracket({ slot: 2 })));
-    await assertFails(setDoc(doc(db, 'brackets/b1'), bracket({ tiebreak: 60 })));
+    await assertFails(newBracket(db, { slot: 2 }));
+    await assertFails(setDoc(doc(db, 'brackets/' + B1), bracket({ tiebreak: 60 })));
     await assertFails(setDoc(doc(db, 'payments/b2'), payment({ slot: 2, bracketId: 'b2' })));
     await assertFails(setDoc(doc(db, 'payments/b1'), payment({ name: 'Edited' }), { merge: true }));
     await assertSucceeds(setDoc(doc(admin(), 'brackets/b3'), bracket()));

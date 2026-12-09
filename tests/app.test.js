@@ -424,7 +424,9 @@ describe('app against the emulators', () => {
     await a.evaluate(() => { window.__smsHrefs = []; window.__cfpSmsSpy = h => window.__smsHrefs.push(h); });
     const liveBtn = () => a.locator('#reqTable tbody tr', { hasText: 'Jamie Fox' }).locator('button[data-live]');
     assert.ok(await liveBtn().isEnabled());
-    assert.equal(await a.locator('#adminContent').getByText('Venmo handle', { exact: false }).count(), 0, 'no Venmo handle field in Admin');
+    // (the "Higher bracket limit for specific Venmo handles" box is about players' handles, not the organizer's)
+    const adminText = await a.evaluate(() => { const c = document.getElementById('adminContent').cloneNode(true); c.querySelector('#limitsBlock').remove(); return c.textContent; });
+    assert.ok(!/Venmo handle/i.test(adminText), 'no Venmo handle field in Admin');
     await liveBtn().click();
     assert.equal(prompts.length, 1);
     assert.match(prompts[0], /saved only on this device/);
@@ -657,7 +659,7 @@ describe('app against the emulators', () => {
 
     await page.click('#btnResetField');
     await waitFor(page, () => /Field reset/.test(document.getElementById('fieldMsg').textContent));
-    const cfgIds = (await dbDocs('config')).map(d => d.id).sort();
+    const cfgIds = (await dbDocs('config')).map(d => d.id).filter(id => id !== 'settings').sort();   // settings: written by the bracket-limit seed
     assert.deepEqual(cfgIds, ['launch', 'rules'], 'config/main deleted, launch + rules kept');
     assert.equal((await dbDocs('official')).length, 0);
     await page.context().close();
@@ -960,5 +962,91 @@ describe('app against the emulators', () => {
     assert.ok(await outsider.locator('#invite').isHidden(), 'no invite box without an invite');
     assert.match(await text(outsider, '#landNote'), /Invite-only/);
     await Promise.all([a.context().close(), f.context().close(), outsider.context().close()]);
+  });
+
+  test('bracket limit per Venmo: admin override box; a normal handle is refused a 6th; @john-wilson-95 saves 6 and 7, Find lists all, Print all = one page each', async () => {
+    const JW = 'john-wilson-95';
+    const full = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
+    await setConfig(env, OPEN);
+
+    // Admin: the one-time seed shows john-wilson-95 at 30; add, edit and remove another handle; bad limits are refused.
+    const a = await openPage(undefined, { k: null, expect: 'landing' });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => /@john-wilson-95\s*up to 30 brackets/.test(document.getElementById('limitsList').textContent));
+    await a.fill('#inpLimitHandle', '  @Other_Person ');
+    await a.fill('#inpLimitN', '7');
+    await a.click('#btnSaveLimit');
+    await waitFor(a, () => /Saved: @other-person can enter up to 7/.test(document.getElementById('limitsMsg').textContent));
+    assert.ok((await dbDocs('bracketLimits')).some(d => d.handle === 'other-person' && d.limit === 7), 'stored normalized');
+    await a.locator('#limitsList li', { hasText: '@other-person' }).locator('[data-limedit]').click();
+    assert.equal(await a.inputValue('#inpLimitHandle'), '@other-person');
+    await a.fill('#inpLimitN', '51');
+    await a.click('#btnSaveLimit');
+    await waitFor(a, () => /from 1 to 50/.test(document.getElementById('limitsMsg').textContent));
+    await a.locator('#limitsList li', { hasText: '@other-person' }).locator('[data-limdel]').click();   // confirm() auto-accepted
+    await waitFor(a, () => /Removed @other-person/.test(document.getElementById('limitsMsg').textContent));
+    assert.deepEqual((await dbDocs('bracketLimits')).map(d => [d.handle, d.limit]), [[JW, 30]]);
+    await a.context().close();
+
+    // Both handles already have 5 brackets.
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (const [h, nm] of [['capped', 'Cap Person'], [JW, 'John Wilson']]) for (let s = 1; s <= 5; s++) {
+        const id = expectedId(h, s);
+        await setDoc(doc(d, 'brackets', id), { name: nm, slot: s, picks: full, tiebreak: 40 + s, ts: Timestamp.now() });
+        await setDoc(doc(d, 'payments', id), { venmo: '@' + h, name: nm, slot: s, bracketId: id, ts: Timestamp.now() });
+      }
+    });
+
+    const page = await openPage();
+    await page.fill('#inpName', 'Cap Person');
+    await page.fill('#inpVenmo', '@Capped');
+    await page.fill('#inpTb', '50');
+    await pickAll(page, 0);
+    await page.click('#btnSave');
+    await waitMsg(page, /That Venmo already has 5 brackets — the maximum/);
+    assert.equal((await dbDocs('brackets')).filter(b => b.name === 'Cap Person').length, 5, 'no 6th for a normal handle');
+
+    await page.click('#btnNew');
+    await page.fill('#inpName', 'John Wilson');
+    await page.fill('#inpVenmo', '@John-Wilson-95');
+    await page.fill('#inpBn', 'Grandma');
+    await page.fill('#inpTb', '51');
+    await pickAll(page, 0);
+    await page.click('#btnSave');
+    await waitMsg(page, /Saved bracket #6 "Grandma"/);
+    await page.click('#btnNew');
+    await page.fill('#inpBn', 'Cousin Al');
+    await page.fill('#inpTb', '52');
+    await pickAll(page, 1);
+    await page.click('#btnSave');
+    await waitMsg(page, /Saved bracket #7 "Cousin Al"/);
+    const ids = (await dbDocs('brackets')).filter(b => b.name === 'John Wilson').map(b => b.id).sort();
+    assert.deepEqual(ids, [1, 2, 3, 4, 5, 6, 7].map(s => expectedId(JW, s)).sort());
+
+    await page.fill('#inpVenmo', 'JOHN-WILSON-95');   // any spelling finds the same brackets
+    await page.click('#btnLoad');
+    await waitMsg(page, /Found 7 brackets/);
+    assert.equal(await page.locator('#myList .chip').count(), 7);
+    const chips = await page.locator('#myList .chip').allTextContents();
+    assert.deepEqual(chips.map(c => c.split(' ')[0]), ['#1', '#2', '#3', '#4', '#5', '#6', '#7']);
+
+    await page.evaluate(() => { window.__prints = []; window.print = () => { window.__prints.push(document.querySelectorAll('#printArea .print-page').length); window.dispatchEvent(new Event('afterprint')); }; });
+    await page.click('#btnPrintAll');
+    assert.deepEqual(await page.evaluate(() => window.__prints), [7]);
+    await page.emulateMedia({ media: 'print' });
+    const buf = await page.pdf({ format: 'Letter', landscape: true, preferCSSPageSize: true, printBackground: true });
+    assert.equal((buf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length, 7, 'one PDF page per bracket');
+    await page.emulateMedia({ media: 'screen' });
+
+    // Phone width: the 7 chips wrap inside the screen, no sideways scrolling.
+    await page.setViewportSize({ width: 375, height: 800 });
+    const wrap = await page.evaluate(() => {
+      const chips = [...document.querySelectorAll('#myList .chip')];
+      return { rows: new Set(chips.map(c => Math.round(c.getBoundingClientRect().top))).size,
+        overflow: chips.some(c => c.getBoundingClientRect().right > window.innerWidth + 1) || document.documentElement.scrollWidth > window.innerWidth + 1 };
+    });
+    assert.ok(wrap.rows > 1 && !wrap.overflow, 'chips wrap onto several rows without overflowing: ' + JSON.stringify(wrap));
+    await page.context().close();
   });
 });
