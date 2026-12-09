@@ -71,6 +71,9 @@
   .setgrid{ display:grid; grid-template-columns:1fr 1fr; gap:18px; }
   .setblock{ background:rgba(255,255,255,0.03); border:1px solid var(--line); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:6px; }
   .setrow{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .limlist{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+  .limlist li{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:14px; }
+  .limlist li b{ font-weight:600; }
   .setrow input, .setblock textarea{ flex:1; min-width:0; padding:9px 11px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,0.06); color:var(--chalk); font-size:14px; font-family:'Inter',sans-serif; }
   .setblock textarea{ width:100%; resize:vertical; }
   .invcode{ font-size:20px; letter-spacing:.12em; color:var(--gold-bright); font-family:ui-monospace, Menlo, monospace; }
@@ -555,6 +558,13 @@
           <label class="small chk"><input type="checkbox" id="chkStopAtDeadline"> Stop member invites automatically at the entry deadline</label>
           <div class="setrow"><button class="btn btn-primary btn-sm" id="btnSaveSettings">Save</button><span class="small" id="settingsMsg"></span></div>
           <div class="small">Your master link (above) always works and has no limit.</div>
+        </div>
+        <div class="setblock" id="limitsBlock">
+          <span class="small">Higher bracket limit for specific Venmo handles</span>
+          <div class="small">Everyone else keeps the normal limit of 5 brackets per Venmo handle. Only you can see this list; a player's page only looks up the handle typed into it.</div>
+          <ul class="limlist" id="limitsList"></ul>
+          <div class="setrow"><input id="inpLimitHandle" type="text" maxlength="60" placeholder="@venmo-handle" aria-label="Venmo handle" autocomplete="off"><label class="small" for="inpLimitN">Limit</label><input id="inpLimitN" type="number" min="1" max="50" step="1" value="30" style="max-width:80px;"><button class="btn btn-primary btn-sm" id="btnSaveLimit">Save</button></div>
+          <div class="small" id="limitsMsg"></div>
         </div>
         <div class="setblock">
           <span class="small">Members</span>

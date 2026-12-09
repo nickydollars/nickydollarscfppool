@@ -14,6 +14,8 @@ service cloud.firestore {
     function invitePath() { return /databases/$(database)/documents/secrets/invite; }
     function memberPath(u) { return /databases/$(database)/documents/members/$(u); }
     function codePath(c) { return /databases/$(database)/documents/codes/$(c); }
+    function paymentPath(id) { return /databases/$(database)/documents/payments/$(id); }
+    function limitPath(id) { return /databases/$(database)/documents/bracketLimits/$(id); }
 
     // Invite-only: a member is a signed-in user with a members/{uid} doc.
     function isMember() { return signedIn() && exists(memberPath(request.auth.uid)); }
@@ -45,11 +47,33 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['name','slot','picks','ts'])
         && isStr(request.resource.data.name, 40)
         && (!('bracketName' in request.resource.data) || (request.resource.data.bracketName is string && request.resource.data.bracketName.size() <= 40))
-        && request.resource.data.slot is int && request.resource.data.slot >= 1 && request.resource.data.slot <= 5
+        && request.resource.data.slot is int && request.resource.data.slot >= 1 && request.resource.data.slot <= 50
         && request.resource.data.picks is map && request.resource.data.picks.size() <= 11
         && request.resource.data.ts == request.time
         && (!('tiebreak' in request.resource.data) || request.resource.data.tiebreak == null
             || (request.resource.data.tiebreak is int && request.resource.data.tiebreak >= 0 && request.resource.data.tiebreak <= 400));
+    }
+
+    // ---- Brackets per Venmo handle ----
+    // A Venmo handle's "slug" is how the page keys it: lowercase, every run of other characters -> '-', no '-' at
+    // either end ("@John-Wilson-95" -> "john-wilson-95"). Matches slug() in app.js.
+    function venmoSlug(v) { return v.lower().replace('[^a-z0-9]+', '-').replace('^-+|-+$', ''); }
+    function sha256Hex(s) { return hashing.sha256(s).toHexString().lower(); }
+    // Default 5 per handle; bracketLimits/{sha256(slug + ':limit')} { handle, limit } can set another (admin only).
+    // The doc id is a hash, so only someone who already knows a handle can look up its limit.
+    function bracketLimitFor(s) {
+      let p = limitPath(sha256Hex(s + ':limit'));
+      return exists(p) ? get(p).data.limit : 5;
+    }
+    // A NEW bracket must sit at its handle's id: brackets/{first 32 hex of sha256(slug + ':' + slot)}, with the
+    // payments doc of the same id (written in the same batch) naming that handle, and slot <= that handle's limit.
+    // So one handle has at most <limit> brackets, however the write is made.
+    function newBracketKeyed(id) {
+      let s = venmoSlug(getAfter(paymentPath(id)).data.venmo);
+      let slot = request.resource.data.slot;
+      return id.matches('^[0-9a-f]{32}$') && s.size() > 0
+        && sha256Hex(s + ':' + string(slot)).matches(id + '.*')
+        && slot <= bracketLimitFor(s);
     }
 
     // config/main, config/launch, config/rules, config/settings: public read, admin write.
@@ -147,9 +171,23 @@ service cloud.firestore {
     match /brackets/{id} {
       allow get: if canPlay();
       allow list: if isAdmin() || (locked() && isMember());
-      allow create: if isAdmin() || (isMember() && entriesOpen() && validBracket());
+      allow create: if isAdmin() || (isMember() && entriesOpen() && validBracket() && newBracketKeyed(id));
       allow update: if isAdmin() || (isMember() && entriesOpen() && validBracket()
                        && request.resource.data.slot == resource.data.slot);
+      allow delete: if isAdmin();
+    }
+
+    // bracketLimits/{sha256(slug + ':limit')} { handle, limit }: a higher (or lower) bracket limit for one handle.
+    // Read by exact id only (the page knows the handle typed into it); only the admin can list or change them.
+    match /bracketLimits/{id} {
+      allow get: if canPlay();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['handle','limit'])
+        && request.resource.data.handle is string && request.resource.data.handle.size() <= 60
+        && request.resource.data.handle.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
+        && id == sha256Hex(request.resource.data.handle + ':limit')
+        && request.resource.data.limit is int && request.resource.data.limit >= 1 && request.resource.data.limit <= 50;
       allow delete: if isAdmin();
     }
 
