@@ -193,13 +193,19 @@ service cloud.firestore {
 
     match /payments/{id} {
       allow read: if isAdmin();
+      // uid (optional): the login that saved the bracket, so the admin's payment reminder can find that person's
+      // "Want in?" request (inviteRequests/{uid}.phone). Only ever the writer's own uid; payments stay admin-read-only.
       allow create: if isAdmin() || (isMember() && entriesOpen()
-        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts'])
+        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts','uid'])
         && isStr(request.resource.data.venmo, 60) && isStr(request.resource.data.name, 40)
+        && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
         && request.resource.data.ts == request.time);
       // A member re-saving their bracket may refresh name/ts, but paid/paidAt (set by the admin) must pass through unchanged.
       allow update: if isAdmin() || (isMember() && entriesOpen()
-        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts','paid','paidAt'])
+        && request.resource.data.keys().hasOnly(['venmo','name','slot','bracketId','ts','paid','paidAt','uid'])
+        // uid: unchanged, or filled in once (with the writer's own uid) on a record that has none yet
+        && (request.resource.data.get('uid', null) == resource.data.get('uid', null)
+            || (!('uid' in resource.data) && request.resource.data.uid == request.auth.uid))
         && request.resource.data.get('paid', null) == resource.data.get('paid', null)
         && request.resource.data.get('paidAt', null) == resource.data.get('paidAt', null)
         && request.resource.data.venmo == resource.data.venmo

@@ -370,6 +370,38 @@ describe('payments', () => {
   });
 });
 
+describe('payments: uid (links a bracket to its saver\'s "Want in?" request for the admin)', () => {
+  test('a member may record only their OWN uid, on create or once on a payment that has none; never change it', async () => {
+    await setConfig(OPEN);
+    const db = await member('m1');
+    await assertFails(setDoc(doc(db, 'payments/p1'), payment({ uid: 'someone-else' })));
+    await assertSucceeds(setDoc(doc(db, 'payments/p1'), payment({ uid: 'm1' })));
+    await assertSucceeds(setDoc(doc(db, 'payments/p1'), payment({ name: 'Pat D.' }), { merge: true }));         // edit without uid keeps it
+    await assertSucceeds(setDoc(doc(db, 'payments/p1'), payment({ name: 'Pat E.', uid: 'm1' }), { merge: true }));
+    const m2 = await member('m2');
+    await assertFails(setDoc(doc(m2, 'payments/p1'), payment({ uid: 'm2' }), { merge: true }));               // cannot take it over
+    await assertSucceeds(setDoc(doc(m2, 'payments/p1'), payment({ name: 'Pat F.' }), { merge: true }));       // but can still edit without uid
+    await assertSucceeds(setDoc(doc(db, 'payments/p2'), payment()));                                          // older shape: no uid
+    await assertFails(setDoc(doc(m2, 'payments/p2'), payment({ uid: 'm1' }), { merge: true }));              // not someone else's uid
+    await assertSucceeds(setDoc(doc(m2, 'payments/p2'), payment({ uid: 'm2' }), { merge: true }));            // filled in once
+    await assertFails(setDoc(doc(db, 'payments/p2'), payment({ uid: 'm1' }), { merge: true }));
+    await assertFails(getDoc(doc(db, 'payments/p1')));                                                        // still admin-read-only
+    let p1; await seed(async d => { p1 = (await getDoc(doc(d, 'payments/p1'))).data(); });
+    assert.equal(p1.uid, 'm1');
+  });
+  test('a new bracket batch with uid works; paid/paidAt still cannot be touched with uid present', async () => {
+    await setConfig(OPEN);
+    const db = await member('m1');
+    const id = hid('pat', 1), b = writeBatch(db);
+    b.set(doc(db, 'brackets', id), bracket());
+    b.set(doc(db, 'payments', id), payment({ bracketId: id, uid: 'm1' }), { merge: true });
+    await assertSucceeds(b.commit());
+    await seed(d => setDoc(doc(d, 'payments', id), { paid: true, paidAt: Timestamp.now() }, { merge: true }));
+    await assertFails(setDoc(doc(db, 'payments', id), { paid: false, uid: 'm1' }, { merge: true }));
+    await assertSucceeds(setDoc(doc(db, 'payments', id), payment({ bracketId: id, uid: 'm1', name: 'X' }), { merge: true }));
+  });
+});
+
 describe('payments: paid flag (admin only)', () => {
   test('the admin marks paid / unpaid, including on a bracket with no payment doc yet', async () => {
     await setConfig(OPEN);

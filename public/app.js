@@ -725,7 +725,8 @@ async function saveBracket(){
   saving = true;
   setSaveMsg('msg', 'Saving...');
   try{
-    try{ await ensureSignedIn(); }
+    let me;
+    try{ me = await ensureSignedIn(); }
     catch(e){ setSaveMsg('msg err', 'Could not connect to save your bracket: ' + errText(e)); return; }
 
     // Editing only counts if the open bracket still belongs to the Venmo in the box; otherwise this is a new one.
@@ -745,17 +746,25 @@ async function saveBracket(){
     const bracket = {name:name, slot:slot, picks:{...myPicks}, tiebreak:tb, ts:serverTimestamp()};
     if(bnTyped) bracket.bracketName = bnTyped;   // optional; unnamed brackets display as "Bracket <slot>"
     const bn = bracketLabel(bracket);
-    const payment = {venmo:normVenmo(venmoRaw).slice(0, 60), name:name, slot:slot, bracketId:id, ts:serverTimestamp()};
-    try{
+    // uid lets the admin's payment reminder find this person's "Want in?" request (and its phone). Payments are admin-only.
+    const payment = {venmo:normVenmo(venmoRaw).slice(0, 60), name:name, slot:slot, bracketId:id, ts:serverTimestamp(), uid:me.uid};
+    const saveWith = pay => {
       const batch = writeBatch(db);
       batch.set(doc(db, 'brackets', id), bracket);
-      batch.set(doc(db, 'payments', id), payment, {merge:true});   // merge: keeps the admin's paid/paidAt
-      await batch.commit();
-    }catch(e){
-      // The rules forbid changing a payment's stored Venmo. If an edit is refused, retry with the bracket alone.
+      if(pay) batch.set(doc(db, 'payments', id), pay, {merge:true});   // merge: keeps the admin's paid/paidAt
+      return batch.commit();
+    };
+    try{ await saveWith(payment); }
+    catch(e){
+      // An edit can be refused because the payment already has another login's uid (saved on another device), or
+      // a different stored Venmo spelling. Retry without the uid, then with the bracket alone.
       if(isNew || e.code !== 'permission-denied'){ setSaveMsg('msg err', 'Save failed: ' + errText(e)); return; }
-      try{ await setDoc(doc(db, 'brackets', id), bracket); }
-      catch(e2){ setSaveMsg('msg err', 'Save failed: ' + errText(e2)); return; }
+      const {uid, ...noUid} = payment;
+      try{ await saveWith(noUid); }
+      catch(e2){
+        try{ await saveWith(null); }
+        catch(e3){ setSaveMsg('msg err', 'Save failed: ' + errText(e3)); return; }
+      }
     }
     currentSlot = slot; currentVenmoSlug = vs;
     setSaveMsg('msg ok', 'Saved bracket #' + slot + ' "' + bn + '" at ' + fmtET(Date.now()) + '. Tap "+ New Bracket" to enter another, or edit this one until entries close.');
@@ -1731,6 +1740,25 @@ const reminderSms = (text, phone) => 'sms:' + (phone ? '+1' + phone : '') + '?&b
 /* Phone numbers for "Text it": typed by the admin once per handle and kept ONLY in this browser's localStorage
    (never in Firestore, never shown on the page). Another device asks again the first time. */
 const remindPhoneKey = k => 'cfp:remindPhone:' + k;
+/* Where "Text it" gets the number for a handle, first match wins:
+   1. a number you typed for it on this device ("change number"),
+   2. the "Want in?" request made by the same login that saved the bracket (payments.uid = inviteRequests id),
+   3. a "Want in?" request whose name is exactly the name on the handle's brackets (only if exactly one number matches).
+   Otherwise Text it asks you. Uses rows already loaded (payments + requests); the number is never shown on the page. */
+const normName = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+function phoneFor(k){
+  const saved = lsGet(remindPhoneKey(k));
+  if(saved) return {phone:saved, source:'saved on this device'};
+  const rows = payRows.filter(r => payKey(r) === k);
+  const one = list => { const ph = [...new Set(list.map(q => q.phone))]; return ph.length === 1 ? list.find(q => q.phone === ph[0]) : null; };
+  const uids = new Set(rows.map(r => r.uid).filter(Boolean));
+  const byUid = one(reqRows.filter(q => q.phone && uids.has(q.id)));
+  if(byUid) return {phone:byUid.phone, source:'from ' + (byUid.name || 'their') + '’s invite request'};
+  const names = new Set(rows.map(r => normName(r.name)).filter(Boolean));
+  const byName = one(reqRows.filter(q => q.phone && names.has(normName(q.name))));
+  if(byName) return {phone:byName.phone, source:'from ' + byName.name + '’s invite request (name match)'};
+  return null;
+}
 function askReminderPhone(k, handle){   // the saved number, '' if cleared, or null if cancelled / invalid
   const cur = lsGet(remindPhoneKey(k)) || '';
   const v = window.prompt('Mobile number for ' + handle + ' (saved only on this device; leave empty to forget it):', cur ? fmtPhone(cur) : '');
@@ -1790,7 +1818,8 @@ function drawPayments(flashId){
       '<span class="small">' + all.length + ' bracket' + (all.length === 1 ? '' : 's') + (owed ? ' · ' + owed : '') + '</span>' +
       (rem ? '<span class="paygroup-btns"><button class="btn btn-ghost btn-sm" data-remcopy="' + esc(k) + '">Copy message</button>' +
              '<button class="btn btn-primary btn-sm" data-remsms="' + esc(k) + '">Text it</button>' +
-             (lsGet(remindPhoneKey(k)) ? ' <a href="#" class="small" data-remphone="' + esc(k) + '">change number</a>' : '') + '</span>'
+             ' <a href="#" class="small" data-remphone="' + esc(k) + '">' + (phoneFor(k) ? 'change number' : 'add number') + '</a>' + '</span>' +
+             '<span class="small remsrc" data-remsrc="' + esc(k) + '">' + (phoneFor(k) ? '📱 ' + esc(phoneFor(k).source) : 'No phone on file: Text it will ask') + '</span>'
            : (k ? '<span class="paygroup-btns"><button class="btn btn-ghost btn-sm" disabled>Paid in full</button></span>' : '')) +
       '</div></td></tr>';
   };
@@ -1802,7 +1831,7 @@ function drawPayments(flashId){
   });
   tbody.querySelectorAll('[data-remsms]').forEach(b => b.onclick = () => {
     const k = b.dataset.remsms, rem = reminderFor(k); if(!rem) return;
-    let phone = lsGet(remindPhoneKey(k));
+    let phone = (phoneFor(k) || {}).phone;
     if(!phone){ phone = askReminderPhone(k, rem.handle); if(!phone) return; drawPayments(); }
     openSms(reminderSms(rem.text, phone));   // built at tap time
   });
@@ -1846,10 +1875,11 @@ async function loadSubmissions(){
   const tbody = document.querySelector('#submissionsTable tbody');
   status.textContent = 'Loading submissions...'; tbody.innerHTML = '';
   let bSnap, pSnap;
-  try{ [bSnap, pSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDocs(collection(db, 'payments'))]); }
+  // invite requests too (once): the payment reminder's phone numbers come from them
+  try{ [bSnap, pSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDocs(collection(db, 'payments')), reqLoaded ? null : loadRequests()]); }
   catch(e){ status.textContent = 'Could not load: ' + errText(e); return; }
   const pay = Object.fromEntries(pSnap.docs.map(d => [d.id, d.data()]));
-  const rows = bSnap.docs.map(d => ({id:d.id, ...d.data(), venmo:(pay[d.id] || {}).venmo || '', paid:(pay[d.id] || {}).paid === true}));
+  const rows = bSnap.docs.map(d => ({id:d.id, ...d.data(), venmo:(pay[d.id] || {}).venmo || '', paid:(pay[d.id] || {}).paid === true, uid:(pay[d.id] || {}).uid || ''}));
   if(!rows.length){ status.textContent = 'No brackets submitted yet.'; renderPayments([]); return; }
   rows.sort((a,b) => (tsMs(a.ts)||0) - (tsMs(b.ts)||0));
   status.textContent = rows.length + ' bracket' + (rows.length===1?'':'s') + ' submitted';
