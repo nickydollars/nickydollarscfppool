@@ -1094,14 +1094,47 @@ describe('app against the emulators', () => {
     await group('solo-one').locator('[data-remcopy]').click();
     assert.equal(await clip(), msg('Hey!', 1, 20), 'no name -> "Hey!", singular wording');
 
+    // Text it: asks for the number once (prompt), keeps it only in this browser, fills it in from then on
+    const answers = [], dialogs = [];
+    a.removeAllListeners('dialog');
+    a.on('dialog', d => { dialogs.push(d.type() + ': ' + d.message()); d.type() === 'prompt' && answers.length ? (v => v === null ? d.dismiss() : d.accept(v))(answers.shift()) : d.accept(); });
+    const hrefs = () => a.evaluate(() => window.__smsHrefs.length);
+    answers.push(null);                                           // cancel -> nothing opens
+    await group('pat-three').locator('[data-remsms]').click();
+    assert.equal(await hrefs(), 0);
+    assert.match(dialogs.at(-1), /^prompt: Mobile number for @pat-three/);
+    answers.push('555-1234');                                     // not 10 digits -> alert, nothing opens
+    await group('pat-three').locator('[data-remsms]').click();
+    assert.equal(await hrefs(), 0);
+    assert.match(dialogs.at(-1), /^alert: .*10 digits/);
+    answers.push('(404) 555-0123');
     await group('pat-three').locator('[data-remsms]').click();
     const href = (await a.evaluate(() => window.__smsHrefs)).at(-1);
-    assert.ok(href.startsWith('sms:?&body='), 'no phone number: ' + href.slice(0, 20));
-    const body = href.slice('sms:?&body='.length);
+    assert.ok(href.startsWith('sms:+14045550123?&body='), 'number filled in: ' + href.slice(0, 30));
+    const nDialogs = dialogs.length;
+    await group('pat-three').locator('[data-remsms]').click();   // second time: no question, same number
+    assert.equal(dialogs.length, nDialogs, 'not asked again');
+    assert.ok((await a.evaluate(() => window.__smsHrefs)).at(-1).startsWith('sms:+14045550123?&body='));
+    assert.equal(await a.evaluate(() => localStorage.getItem('cfp:remindPhone:pat-three')), '4045550123', 'kept on this device only');
+    assert.ok(!/555|0123/.test(await a.evaluate(() => document.getElementById('admin').innerText)), 'the number is never shown on the page');
+    assert.equal(await group('solo-one').locator('[data-remphone]').count(), 0, 'no number saved for the other handle');
+    const body = href.slice('sms:+14045550123?&body='.length);
     assert.ok(!/[ $@()\n!']/.test(body), 'spaces, $, @, ( ), line breaks all encoded: ' + body);
     assert.match(body, /send%20%2440%20%28%2420%20per%20bracket%29%20to%20%40nickydollars/);
     assert.equal(decodeURIComponent(body), msg('Hey Pat!', 2, 40));
-    assert.ok(!/\d{10}|\+1/.test(href), 'no phone in the link');
+    // change number / forget it
+    answers.push('+1 678 555 0199');
+    await group('pat-three').locator('[data-remphone]').click();
+    await waitFor(a, () => /Number saved on this device/.test(document.getElementById('payStatus').textContent));
+    await group('pat-three').locator('[data-remsms]').click();
+    assert.ok((await a.evaluate(() => window.__smsHrefs)).at(-1).startsWith('sms:+16785550199?&body='));
+    answers.push('');
+    await group('pat-three').locator('[data-remphone]').click();
+    await waitFor(a, () => /Number forgotten/.test(document.getElementById('payStatus').textContent));
+    assert.equal(await a.evaluate(() => localStorage.getItem('cfp:remindPhone:pat-three')), null);
+    assert.equal(await group('pat-three').locator('[data-remphone]').count(), 0);
+    answers.push('4045550123');                                   // save it again for the rest of the test
+    await group('pat-three').locator('[data-remsms]').click();
 
     await a.click('#btnCopyAllReminders');
     await waitFor(a, () => /Copied 2 reminders \(\$60 owed\)/.test(document.getElementById('payStatus').textContent));

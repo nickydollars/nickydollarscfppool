@@ -1726,8 +1726,21 @@ function reminderFor(key){   // {handle, first, n, amount, text} for one handle,
   const text = PAYMENT_REMINDER.replace(/\{(\w+)\}/g, (m, k) => k in vals ? vals[k] : m);
   return {handle:(rows.find(r => r.venmo) || {}).venmo || '@' + key, first, n, amount, text};
 }
-// No number: you pick the contact. "?&body=" as for Text invite. Strict encoding: ( ) ! ' * become %28 %29 … too.
-const reminderSms = text => 'sms:?&body=' + encodeURIComponent(text).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+// "sms:+1XXXXXXXXXX?&body=" as for Text invite. Strict encoding: ( ) ! ' * become %28 %29 … too.
+const reminderSms = (text, phone) => 'sms:' + (phone ? '+1' + phone : '') + '?&body=' + encodeURIComponent(text).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+/* Phone numbers for "Text it": typed by the admin once per handle and kept ONLY in this browser's localStorage
+   (never in Firestore, never shown on the page). Another device asks again the first time. */
+const remindPhoneKey = k => 'cfp:remindPhone:' + k;
+function askReminderPhone(k, handle){   // the saved number, '' if cleared, or null if cancelled / invalid
+  const cur = lsGet(remindPhoneKey(k)) || '';
+  const v = window.prompt('Mobile number for ' + handle + ' (saved only on this device; leave empty to forget it):', cur ? fmtPhone(cur) : '');
+  if(v === null) return null;
+  if(!v.trim()){ lsDel(remindPhoneKey(k)); return ''; }
+  const d = normPhone(v);
+  if(!d){ alert('That doesn’t look like a US mobile number (10 digits).'); return null; }
+  lsSet(remindPhoneKey(k), d);
+  return d;
+}
 async function copyPlain(text){
   try{ await navigator.clipboard.writeText(text); return true; }
   catch(e){   // older phones / blocked clipboard API: copy from a hidden textarea
@@ -1776,7 +1789,8 @@ function drawPayments(flashId){
     return '<tr class="paygroup" data-group="' + esc(k) + '"><td colspan="4"><div class="paygroup-in"><b>' + esc(handle) + '</b>' +
       '<span class="small">' + all.length + ' bracket' + (all.length === 1 ? '' : 's') + (owed ? ' · ' + owed : '') + '</span>' +
       (rem ? '<span class="paygroup-btns"><button class="btn btn-ghost btn-sm" data-remcopy="' + esc(k) + '">Copy message</button>' +
-             '<button class="btn btn-primary btn-sm" data-remsms="' + esc(k) + '">Text it</button></span>'
+             '<button class="btn btn-primary btn-sm" data-remsms="' + esc(k) + '">Text it</button>' +
+             (lsGet(remindPhoneKey(k)) ? ' <a href="#" class="small" data-remphone="' + esc(k) + '">change number</a>' : '') + '</span>'
            : (k ? '<span class="paygroup-btns"><button class="btn btn-ghost btn-sm" disabled>Paid in full</button></span>' : '')) +
       '</div></td></tr>';
   };
@@ -1787,7 +1801,16 @@ function drawPayments(flashId){
     flashNear(b, (await copyPlain(rem.text)) ? 'Copied' : 'Copy failed');
   });
   tbody.querySelectorAll('[data-remsms]').forEach(b => b.onclick = () => {
-    const rem = reminderFor(b.dataset.remsms); if(rem) openSms(reminderSms(rem.text));   // built at tap time
+    const k = b.dataset.remsms, rem = reminderFor(k); if(!rem) return;
+    let phone = lsGet(remindPhoneKey(k));
+    if(!phone){ phone = askReminderPhone(k, rem.handle); if(!phone) return; drawPayments(); }
+    openSms(reminderSms(rem.text, phone));   // built at tap time
+  });
+  tbody.querySelectorAll('[data-remphone]').forEach(l => l.onclick = e => {
+    e.preventDefault();
+    const k = l.dataset.remphone, rem = reminderFor(k);
+    const r = askReminderPhone(k, rem ? rem.handle : '@' + k);
+    if(r !== null){ drawPayments(); $('payStatus').textContent = r ? 'Number saved on this device.' : 'Number forgotten on this device.'; }
   });
   if(flashId) setTimeout(() => { const f = tbody.querySelector('tr[data-id="' + CSS.escape(flashId) + '"] .flash'); if(f) f.remove(); }, 1500);
 }
