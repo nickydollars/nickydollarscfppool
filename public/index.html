@@ -96,6 +96,9 @@
   .paytable tr.paid .paylbl{ color:#7ee0a8; }
   .paytable label{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
   .paytable input[type=checkbox]{ width:18px; height:18px; }
+  .paytable tr.paygroup td{ background:rgba(255,255,255,0.04); padding-top:10px; }
+  .paygroup-in{ display:flex; gap:6px 10px; align-items:center; flex-wrap:wrap; }
+  .paygroup-btns{ display:inline-flex; gap:6px; flex-wrap:wrap; margin-left:auto; }
   .flash{ color:#7ee0a8; font-size:12px; margin-left:6px; }
   .potline{ font-family:'Oswald',sans-serif; letter-spacing:.04em; font-size:15px; color:var(--gold-bright); margin:0 0 8px; }
   .printbox{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -658,6 +661,7 @@
           <button class="chip on" data-payf="all">All</button><button class="chip" data-payf="paid">Paid</button><button class="chip" data-payf="unpaid">Unpaid</button>
         </div>
         <input id="paySearch" type="search" placeholder="Search person or bracket" aria-label="Search person or bracket" style="max-width:260px;">
+        <button class="btn btn-ghost btn-sm" id="btnCopyAllReminders">Copy all unpaid reminders</button>
       </div>
       <label class="small chk"><input type="checkbox" id="chkShowPot" checked> Show the pot (one number) on the leaderboard to members</label>
       <div class="small" id="payStatus">Loads with submissions below.</div>

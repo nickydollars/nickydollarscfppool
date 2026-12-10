@@ -14,6 +14,11 @@ const PTS = { R1:1, QF:2, SF:4, F:8 };         // points per correct game, by ro
 const MAX_BRACKETS = 5;                        // brackets one Venmo handle may enter by default (also 5 in firestore.rules)
 const MAX_BRACKET_LIMIT = 50;                  // highest per-handle limit the admin can set in bracketLimits (also in the rules)
 const ENTRY_FEE = 20;                          // $ per bracket — only shown in the Admin payments table, never on public pages
+/* Admin → Payments → "Copy message" / "Text it". Edit the words freely. Placeholders:
+   {hey} = "Hey Pat!" (first word of the name on their brackets) or "Hey!" when there is no name,
+   {n} = brackets still unpaid, {brackets} = "bracket"/"brackets", {are} = "is"/"are",
+   {amount} = ENTRY_FEE × {n}, {fee} = ENTRY_FEE, {site} = this site's address (https://cfppool.com on the live site). */
+const PAYMENT_REMINDER = '{hey} Your {n} {brackets} {are} saved in the CFP Pool. To finalize, send ${amount} (${fee} per bracket) to @nickydollars on Venmo. Then remember to follow your bracket, watch the leaderboard and talk trash at {site}';
 const CHAT_LIMIT = 10, CHAT_LIMIT_ADMIN = 50, CHAT_MAX_LEN = 280, CHAT_GAP_MS = 3000;   // members see the newest 10; the admin 50 (moderation)
 
 /* Firebase web config — public by design; security comes from firestore.rules. */
@@ -1706,6 +1711,42 @@ $('btnSaveResults').onclick = async function(){
 };
 $('btnRebuildLb').onclick = rebuildWithMessage;
 
+/* ---- Payment reminders: built from the rows the Payments table already loaded (no reads). Grouped by Venmo
+   handle (same normalization as bracket ids). Sent by hand: copy, or open Messages with no number filled in. ---- */
+const payKey = r => slug(r.venmo || '');
+function reminderFor(key){   // {handle, first, n, amount, text} for one handle, or null when nothing is owed
+  const rows = payRows.filter(r => payKey(r) === key);
+  const unpaid = rows.filter(r => !r.paid);
+  if(!key || !unpaid.length) return null;
+  const named = rows.slice().sort((a,b) => (tsMs(a.ts)||0) - (tsMs(b.ts)||0)).find(r => (r.name || '').trim());
+  const first = named ? named.name.trim().split(/\s+/)[0] : '';
+  const n = unpaid.length, amount = n * ENTRY_FEE;
+  const vals = {hey: first ? 'Hey ' + first + '!' : 'Hey!', n:String(n), brackets: n === 1 ? 'bracket' : 'brackets', are: n === 1 ? 'is' : 'are',
+    amount:amount.toLocaleString('en-US'), fee:ENTRY_FEE.toLocaleString('en-US'), site:location.origin};
+  const text = PAYMENT_REMINDER.replace(/\{(\w+)\}/g, (m, k) => k in vals ? vals[k] : m);
+  return {handle:(rows.find(r => r.venmo) || {}).venmo || '@' + key, first, n, amount, text};
+}
+// No number: you pick the contact. "?&body=" as for Text invite. Strict encoding: ( ) ! ' * become %28 %29 … too.
+const reminderSms = text => 'sms:?&body=' + encodeURIComponent(text).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+async function copyPlain(text){
+  try{ await navigator.clipboard.writeText(text); return true; }
+  catch(e){   // older phones / blocked clipboard API: copy from a hidden textarea
+    const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); let ok = false; try{ ok = document.execCommand('copy'); }catch(_){} ta.remove(); return ok;
+  }
+}
+function flashNear(el, text){
+  const f = document.createElement('span'); f.className = 'flash'; f.textContent = text;
+  el.insertAdjacentElement('afterend', f); setTimeout(() => f.remove(), 1500);
+}
+$('btnCopyAllReminders').onclick = async function(){
+  const keys = [...new Set(payRows.map(payKey))].filter(Boolean);
+  const all = keys.map(reminderFor).filter(Boolean);
+  if(!all.length){ $('payStatus').textContent = 'Nobody owes anything right now.'; return; }
+  const block = all.map(x => x.handle + '\n' + x.text).join('\n\n');
+  $('payStatus').textContent = (await copyPlain(block)) ? 'Copied ' + all.length + ' reminder' + (all.length === 1 ? '' : 's') + ' ($' + all.reduce((t, x) => t + x.amount, 0).toLocaleString('en-US') + ' owed).' : 'Copy failed; your browser blocked clipboard access.';
+};
+
 /* ---- Payments: one row per bracket, Paid checkbox saves immediately (payments/{bracketId}.paid / paidAt) ---- */
 let payRows = [], payFilter = 'all', showPotSetting = true;
 function renderPayments(rows){ payRows = rows; drawPayments(); }
@@ -1720,11 +1761,34 @@ function drawPayments(flashId){
     .filter(r => !q || (r.name || '').toLowerCase().includes(q) || bracketLabel(r).toLowerCase().includes(q) || (r.venmo || '').toLowerCase().includes(q));
   $('payStatus').textContent = 'Showing ' + list.length + ' of ' + total + ' bracket' + (total === 1 ? '' : 's') + ' · $' + ENTRY_FEE + ' each';
   const tbody = document.querySelector('#payTable tbody');
-  tbody.innerHTML = list.map(r =>
+  // Rows of one Venmo handle sit together (groups in order of their first bracket), under one header row with
+  // that handle's reminder buttons. Totals count ALL of the handle's brackets, whatever the filter or search shows.
+  const groups = new Map();
+  list.forEach(r => { const k = payKey(r); if(!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  const rowHTML = r =>
     '<tr class="' + (r.paid ? 'paid' : 'unpaid') + '" data-id="' + esc(r.id) + '"><td>' + esc(r.name) + '</td><td>' + esc(bracketLabel(r)) + '</td><td>' + esc(r.venmo || '—') + '</td>' +
     '<td><label><input type="checkbox" data-pay="' + esc(r.id) + '"' + (r.paid ? ' checked' : '') + ' aria-label="Paid: ' + esc(personAndBracket(r)) + '">' +
-    '<span class="paylbl">' + (r.paid ? 'Paid' : 'Unpaid') + '</span></label>' + (flashId === r.id ? '<span class="flash">Saved</span>' : '') + '</td></tr>').join('');
+    '<span class="paylbl">' + (r.paid ? 'Paid' : 'Unpaid') + '</span></label>' + (flashId === r.id ? '<span class="flash">Saved</span>' : '') + '</td></tr>';
+  const headHTML = k => {
+    const all = payRows.filter(r => payKey(r) === k), rem = reminderFor(k);
+    const handle = k ? ((all.find(r => r.venmo) || {}).venmo || '@' + k) : 'No Venmo on file';
+    const owed = rem ? rem.n + ' unpaid · $' + rem.amount.toLocaleString('en-US') + ' owed' : (k ? 'Paid in full' : '');
+    return '<tr class="paygroup" data-group="' + esc(k) + '"><td colspan="4"><div class="paygroup-in"><b>' + esc(handle) + '</b>' +
+      '<span class="small">' + all.length + ' bracket' + (all.length === 1 ? '' : 's') + (owed ? ' · ' + owed : '') + '</span>' +
+      (rem ? '<span class="paygroup-btns"><button class="btn btn-ghost btn-sm" data-remcopy="' + esc(k) + '">Copy message</button>' +
+             '<button class="btn btn-primary btn-sm" data-remsms="' + esc(k) + '">Text it</button></span>'
+           : (k ? '<span class="paygroup-btns"><button class="btn btn-ghost btn-sm" disabled>Paid in full</button></span>' : '')) +
+      '</div></td></tr>';
+  };
+  tbody.innerHTML = [...groups].map(([k, rows]) => headHTML(k) + rows.map(rowHTML).join('')).join('');
   tbody.querySelectorAll('input[data-pay]').forEach(cb => cb.onchange = () => togglePaid(cb.dataset.pay, cb.checked, cb));
+  tbody.querySelectorAll('[data-remcopy]').forEach(b => b.onclick = async () => {
+    const rem = reminderFor(b.dataset.remcopy); if(!rem) return;
+    flashNear(b, (await copyPlain(rem.text)) ? 'Copied' : 'Copy failed');
+  });
+  tbody.querySelectorAll('[data-remsms]').forEach(b => b.onclick = () => {
+    const rem = reminderFor(b.dataset.remsms); if(rem) openSms(reminderSms(rem.text));   // built at tap time
+  });
   if(flashId) setTimeout(() => { const f = tbody.querySelector('tr[data-id="' + CSS.escape(flashId) + '"] .flash'); if(f) f.remove(); }, 1500);
 }
 async function togglePaid(id, paid, cb){
