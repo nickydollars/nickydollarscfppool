@@ -1055,11 +1055,12 @@ describe('app against the emulators', () => {
     const full = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
     await env.withSecurityRulesDisabled(async ctx => {   // emulator only: start this test from a clean payments table
       const d = ctx.firestore();
-      for (const c of ['brackets', 'payments']) for (const x of (await getDocs(collection(d, c))).docs) await deleteDoc(x.ref);
+      for (const c of ['brackets', 'payments', 'inviteRequests']) for (const x of (await getDocs(collection(d, c))).docs) await deleteDoc(x.ref);
+      await setDoc(doc(d, 'inviteRequests', 'uid-pat'), { name: 'Patricia Doe', phone: '4045550123', referrer: 'Sam', ts: Timestamp.now(), contacted: true });
       const put = async (handle, slot, name, paid, minutesAgo) => {
         const id = expectedId(handle.replace(/[^a-z0-9]+/g, '-'), slot), ts = Timestamp.fromMillis(Date.now() - minutesAgo * 60e3);
         await setDoc(doc(d, 'brackets', id), { name, slot, picks: full, tiebreak: 40, ts });
-        await setDoc(doc(d, 'payments', id), { venmo: '@' + handle, name, slot, bracketId: id, ts, ...(paid ? { paid: true, paidAt: ts } : {}) });
+        await setDoc(doc(d, 'payments', id), { venmo: '@' + handle, name, slot, bracketId: id, ts, ...(paid ? { paid: true, paidAt: ts } : {}), ...(handle === 'pat-three' ? { uid: 'uid-pat' } : {}) });
         return id;
       };
       await put('pat-three', 1, 'Pat Doe', true, 50);    // 3 brackets, one already paid
@@ -1094,47 +1095,54 @@ describe('app against the emulators', () => {
     await group('solo-one').locator('[data-remcopy]').click();
     assert.equal(await clip(), msg('Hey!', 1, 20), 'no name -> "Hey!", singular wording');
 
-    // Text it: asks for the number once (prompt), keeps it only in this browser, fills it in from then on
+    // Text it, @pat-three: the number comes from the "Want in?" request of the login that saved the brackets.
+    // No question; the request's name (Patricia) differs from the bracket name, so this is the uid link, not a name match.
     const answers = [], dialogs = [];
     a.removeAllListeners('dialog');
     a.on('dialog', d => { dialogs.push(d.type() + ': ' + d.message()); d.type() === 'prompt' && answers.length ? (v => v === null ? d.dismiss() : d.accept(v))(answers.shift()) : d.accept(); });
     const hrefs = () => a.evaluate(() => window.__smsHrefs.length);
-    answers.push(null);                                           // cancel -> nothing opens
+    const lastHref = () => a.evaluate(() => window.__smsHrefs.at(-1));
+    assert.match(await group('pat-three').locator('.remsrc').textContent(), /📱 from Patricia Doe’s invite request$/);
     await group('pat-three').locator('[data-remsms]').click();
-    assert.equal(await hrefs(), 0);
-    assert.match(dialogs.at(-1), /^prompt: Mobile number for @pat-three/);
-    answers.push('555-1234');                                     // not 10 digits -> alert, nothing opens
-    await group('pat-three').locator('[data-remsms]').click();
-    assert.equal(await hrefs(), 0);
-    assert.match(dialogs.at(-1), /^alert: .*10 digits/);
-    answers.push('(404) 555-0123');
-    await group('pat-three').locator('[data-remsms]').click();
-    const href = (await a.evaluate(() => window.__smsHrefs)).at(-1);
-    assert.ok(href.startsWith('sms:+14045550123?&body='), 'number filled in: ' + href.slice(0, 30));
-    const nDialogs = dialogs.length;
-    await group('pat-three').locator('[data-remsms]').click();   // second time: no question, same number
-    assert.equal(dialogs.length, nDialogs, 'not asked again');
-    assert.ok((await a.evaluate(() => window.__smsHrefs)).at(-1).startsWith('sms:+14045550123?&body='));
-    assert.equal(await a.evaluate(() => localStorage.getItem('cfp:remindPhone:pat-three')), '4045550123', 'kept on this device only');
-    assert.ok(!/555|0123/.test(await a.evaluate(() => document.getElementById('admin').innerText)), 'the number is never shown on the page');
-    assert.equal(await group('solo-one').locator('[data-remphone]').count(), 0, 'no number saved for the other handle');
+    assert.equal(dialogs.length, 0, 'no question asked');
+    const href = await lastHref();
+    assert.ok(href.startsWith('sms:+14045550123?&body='), 'number filled in automatically: ' + href.slice(0, 30));
     const body = href.slice('sms:+14045550123?&body='.length);
     assert.ok(!/[ $@()\n!']/.test(body), 'spaces, $, @, ( ), line breaks all encoded: ' + body);
     assert.match(body, /send%20%2440%20%28%2420%20per%20bracket%29%20to%20%40nickydollars/);
     assert.equal(decodeURIComponent(body), msg('Hey Pat!', 2, 40));
-    // change number / forget it
+    assert.ok(!/555|0123/.test(await a.evaluate(() => document.getElementById('payTable').innerText)), 'the number is never shown in Payments');
+
+    // @solo_one never asked to join: no number on file, so Text it asks once (fallback) and remembers it on this device
+    assert.match(await group('solo-one').locator('.remsrc').textContent(), /No phone on file/);
+    answers.push(null);                                           // cancel -> nothing opens
+    await group('solo-one').locator('[data-remsms]').click();
+    assert.equal(await hrefs(), 1);
+    assert.match(dialogs.at(-1), /^prompt: Mobile number for @solo_one/);
+    answers.push('555-1234');                                     // not 10 digits -> alert, nothing opens
+    await group('solo-one').locator('[data-remsms]').click();
+    assert.equal(await hrefs(), 1);
+    assert.match(dialogs.at(-1), /^alert: .*10 digits/);
+    answers.push('(470) 555-0177');
+    await group('solo-one').locator('[data-remsms]').click();
+    assert.ok((await lastHref()).startsWith('sms:+14705550177?&body='));
+    const nDialogs = dialogs.length;
+    await group('solo-one').locator('[data-remsms]').click();
+    assert.equal(dialogs.length, nDialogs, 'not asked again');
+    assert.equal(await a.evaluate(() => localStorage.getItem('cfp:remindPhone:solo-one')), '4705550177');
+    assert.match(await group('solo-one').locator('.remsrc').textContent(), /saved on this device/);
+
+    // "change number" overrides the request's number on this device; forgetting it goes back to the request's number
     answers.push('+1 678 555 0199');
     await group('pat-three').locator('[data-remphone]').click();
     await waitFor(a, () => /Number saved on this device/.test(document.getElementById('payStatus').textContent));
     await group('pat-three').locator('[data-remsms]').click();
-    assert.ok((await a.evaluate(() => window.__smsHrefs)).at(-1).startsWith('sms:+16785550199?&body='));
+    assert.ok((await lastHref()).startsWith('sms:+16785550199?&body='));
     answers.push('');
     await group('pat-three').locator('[data-remphone]').click();
     await waitFor(a, () => /Number forgotten/.test(document.getElementById('payStatus').textContent));
-    assert.equal(await a.evaluate(() => localStorage.getItem('cfp:remindPhone:pat-three')), null);
-    assert.equal(await group('pat-three').locator('[data-remphone]').count(), 0);
-    answers.push('4045550123');                                   // save it again for the rest of the test
     await group('pat-three').locator('[data-remsms]').click();
+    assert.ok((await lastHref()).startsWith('sms:+14045550123?&body='), 'back to the invite request number');
 
     await a.click('#btnCopyAllReminders');
     await waitFor(a, () => /Copied 2 reminders \(\$60 owed\)/.test(document.getElementById('payStatus').textContent));
@@ -1180,5 +1188,66 @@ describe('app against the emulators', () => {
     assert.equal(await m.locator('#payTable tr.paygroup').count(), 0);
     assert.ok(!(await m.locator('#btnCopyAllReminders').isVisible()));
     await m.context().close();
+  });
+
+  test('Payment reminder phone comes from the "Want in?" request: request -> join -> save fills it automatically; name match for older brackets; ambiguous names are not guessed', async () => {
+    const full = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (const c of ['brackets', 'payments', 'inviteRequests']) for (const x of (await getDocs(collection(d, c))).docs) await deleteDoc(x.ref);
+    });
+    // 1. a visitor asks to join (before launch), then opens the invite link in the same browser and saves a bracket
+    await setConfig(env, OPEN, { launch: 3600e3 });
+    const v = await openPage(undefined, { k: null, expect: 'landing' });
+    await v.fill('#reqName', 'Riley'); await v.fill('#reqRef', 'Nick'); await v.fill('#reqPhone', '(404) 555-0188');
+    await v.click('#reqSend');
+    await waitFor(v, () => !document.getElementById('reqDone').hidden);
+    await setLaunch(env, -3600e3);
+    await v.goto(URL + '&k=' + INVITE, { waitUntil: 'domcontentloaded' });
+    await waitFor(v, () => document.body.dataset.view === 'site' && document.body.dataset.member === 'member');
+    await v.fill('#inpName', 'Riley Stone'); await v.fill('#inpVenmo', '@Riley-S'); await v.fill('#inpTb', '45');
+    await pickAll(v, 0);
+    await v.click('#btnSave');
+    await waitMsg(v, /Saved bracket #1/);
+    const req = (await dbDocs('inviteRequests'))[0], pay = (await dbDocs('payments'))[0];
+    assert.equal(pay.uid, req.id, 'the payment records the login that made the request');
+    // editing keeps it (and still saves)
+    await v.fill('#inpTb', '46'); await v.click('#btnSave'); await waitMsg(v, /Saved bracket #1/);
+    assert.equal((await dbDocs('payments'))[0].uid, req.id);
+    await v.context().close();
+
+    // 2. older brackets without a uid: matched by name; two requests with the same name and different numbers are not guessed
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      const put = async (handle, name) => { const id = expectedId(handle, 1);
+        await setDoc(doc(d, 'brackets', id), { name, slot: 1, picks: full, tiebreak: 40, ts: Timestamp.now() });
+        await setDoc(doc(d, 'payments', id), { venmo: '@' + handle, name, slot: 1, bracketId: id, ts: Timestamp.now() }); };
+      await put('casey-k', 'Casey King');
+      await put('alex-m', 'Alex Morgan');
+      const r = (id, name, phone) => setDoc(doc(d, 'inviteRequests', id), { name, phone, referrer: 'Nick', ts: Timestamp.now(), contacted: true });
+      await r('req-casey', '  casey   KING ', '7705550111');
+      await r('req-alex1', 'Alex Morgan', '7705550122');
+      await r('req-alex2', 'Alex Morgan', '7705550133');
+    });
+
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.evaluate(() => { window.__smsHrefs = []; window.__cfpSmsSpy = h => window.__smsHrefs.push(h); });
+    const dialogs = []; a.removeAllListeners('dialog'); a.on('dialog', d => { dialogs.push(d.type()); d.dismiss(); });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.querySelectorAll('#payTable tr.paygroup').length === 3 && !!document.querySelector('#payTable .remsrc'));
+    const src = h => a.locator(`#payTable tr.paygroup[data-group="${h}"] .remsrc`).textContent();
+    assert.match(await src('riley-s'), /📱 from Riley’s invite request$/, 'same login: linked although the names differ');
+    assert.match(await src('casey-k'), /📱 from .*casey.*KING.*invite request \(name match\)$/);
+    assert.match(await src('alex-m'), /No phone on file/);
+    const tap = async h => { await a.locator(`#payTable tr.paygroup[data-group="${h}"] [data-remsms]`).click(); return a.evaluate(() => window.__smsHrefs.at(-1)); };
+    assert.ok((await tap('riley-s')).startsWith('sms:+14045550188?&body='));
+    assert.ok((await tap('casey-k')).startsWith('sms:+17705550111?&body='));
+    assert.deepEqual(dialogs, [], 'no questions for numbers on file');
+    const before = await a.evaluate(() => window.__smsHrefs.length);
+    await tap('alex-m');
+    assert.deepEqual(dialogs, ['prompt'], 'ambiguous name: asks instead of guessing');
+    assert.equal(await a.evaluate(() => window.__smsHrefs.length), before, 'cancelled: nothing opened');
+    assert.ok(!/555-?01|5550/.test(await a.evaluate(() => document.getElementById('payTable').innerText)), 'no numbers shown in Payments');
+    await a.context().close();
   });
 });
