@@ -210,7 +210,7 @@ describe('app against the emulators', () => {
 
     await page.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
     await waitFor(page, () => document.getElementById('adminContent').style.display !== 'none');
-    await waitFor(page, () => document.querySelectorAll('#payTable tbody tr').length === 2);   // one row per bracket
+    await waitFor(page, () => document.querySelectorAll('#payTable tbody tr[data-id]').length === 2);   // one row per bracket
     assert.equal(await text(page, '#psEntered'), '2');
     assert.equal(await text(page, '#psPaid'), '0');
     assert.equal(await text(page, '#psPot'), '$0');
@@ -813,7 +813,7 @@ describe('app against the emulators', () => {
       { name: 'Walk In', bracketName: 'Cash Bracket', slot: 1, picks: {}, tiebreak: 40, ts: Timestamp.now() }));
     const a = await openPage(undefined, { k: null, expect: null });
     await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
-    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr').length >= 3);
+    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr[data-id]').length >= 3);
     const total = Number(await text(a, '#psEntered'));
     assert.equal(await text(a, '#psPaid'), '0');
     assert.equal(await text(a, '#psOwed'), '$' + total * 20);
@@ -832,14 +832,14 @@ describe('app against the emulators', () => {
     assert.ok(!('rows' in lb) || lb.rows.every(r => !('paid' in r) && !('venmo' in r)), 'no per-person paid status in the public summary');
 
     await a.click('[data-payf="paid"]');
-    assert.equal(await a.locator('#payTable tbody tr').count(), 1);
+    assert.equal(await a.locator('#payTable tbody tr[data-id]').count(), 1);
     await a.click('[data-payf="unpaid"]');
-    assert.equal(await a.locator('#payTable tbody tr').count(), total - 1);
+    assert.equal(await a.locator('#payTable tbody tr[data-id]').count(), total - 1);
     await a.click('[data-payf="all"]');
     await a.fill('#paySearch', 'cash brack');
-    assert.equal(await a.locator('#payTable tbody tr').count(), 1);
+    assert.equal(await a.locator('#payTable tbody tr[data-id]').count(), 1);
     await a.fill('#paySearch', 'walk');
-    assert.equal(await a.locator('#payTable tbody tr').count(), 1);
+    assert.equal(await a.locator('#payTable tbody tr[data-id]').count(), 1);
     await a.fill('#paySearch', '');
 
     await a.uncheck('#payTable input[data-pay="nopaymentdoc0001"]');
@@ -860,7 +860,7 @@ describe('app against the emulators', () => {
     const a = await openPage(undefined, { k: null, expect: null });
     await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
     await waitFor(a, () => document.getElementById('adminContent').style.display !== 'none');
-    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr').length > 0);
+    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr[data-id]').length > 0);
     await a.uncheck('#chkShowPot');
     await waitFor(a, () => /hidden/.test(document.getElementById('payStatus').textContent));
     assert.equal((await dbDocs('config')).find(d => d.id === 'settings').showPotPublicly, false);
@@ -1048,5 +1048,104 @@ describe('app against the emulators', () => {
     });
     assert.ok(wrap.rows > 1 && !wrap.overflow, 'chips wrap onto several rows without overflowing: ' + JSON.stringify(wrap));
     await page.context().close();
+  });
+
+  test('Payments: one reminder per Venmo handle (unpaid count, $ total, wording), Copy + Text it (sms, no number), Copy all, filters/search, no extra reads', async () => {
+    await setConfig(env, OPEN);
+    const full = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
+    await env.withSecurityRulesDisabled(async ctx => {   // emulator only: start this test from a clean payments table
+      const d = ctx.firestore();
+      for (const c of ['brackets', 'payments']) for (const x of (await getDocs(collection(d, c))).docs) await deleteDoc(x.ref);
+      const put = async (handle, slot, name, paid, minutesAgo) => {
+        const id = expectedId(handle.replace(/[^a-z0-9]+/g, '-'), slot), ts = Timestamp.fromMillis(Date.now() - minutesAgo * 60e3);
+        await setDoc(doc(d, 'brackets', id), { name, slot, picks: full, tiebreak: 40, ts });
+        await setDoc(doc(d, 'payments', id), { venmo: '@' + handle, name, slot, bracketId: id, ts, ...(paid ? { paid: true, paidAt: ts } : {}) });
+        return id;
+      };
+      await put('pat-three', 1, 'Pat Doe', true, 50);    // 3 brackets, one already paid
+      await put('solo_one', 1, '', false, 40);           // 1 bracket, no name -> "Hey!"
+      await put('pat-three', 2, 'Pat Doe', false, 30);
+      await put('pat-three', 3, 'Pat Doe', false, 20);
+    });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: `http://localhost:${PORT}` });
+    const a = await openPage(undefined, { k: null, expect: null, ctx });
+    await a.evaluate(() => { window.__smsHrefs = []; window.__cfpSmsSpy = h => window.__smsHrefs.push(h); });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr[data-id]').length === 4);
+
+    const SITE = `http://localhost:${PORT}`;
+    const msg = (hey, n, amt) => `${hey} Your ${n} ${n === 1 ? 'bracket is' : 'brackets are'} saved in the CFP Pool. To finalize, send $${amt} ($20 per bracket) to @nickydollars on Venmo. Then remember to follow your bracket, watch the leaderboard and talk trash at ${SITE}`;
+    const group = h => a.locator(`#payTable tr.paygroup[data-group="${h}"]`);
+    // grouped: one header per handle, its rows right under it (even though solo's bracket was entered in between)
+    assert.deepEqual(await a.evaluate(() => [...document.querySelectorAll('#payTable tbody tr')].map(r => r.dataset.group != null ? 'G:' + r.dataset.group : 'row')),
+      ['G:pat-three', 'row', 'row', 'row', 'G:solo-one', 'row']);
+    assert.equal(await group('pat-three').locator('[data-remcopy]').count(), 1, 'one button per handle, not per bracket');
+    assert.match(await group('pat-three').textContent(), /@pat-three\s*3 brackets · 2 unpaid · \$40 owed/);
+    assert.match(await group('solo-one').textContent(), /@solo_one\s*1 bracket · 1 unpaid · \$20 owed/);
+
+    // no Firestore traffic from any reminder button
+    // (the page's existing realtime channel keeps polling in the background; a new listener would show up as addTarget)
+    const fsReqs = []; a.on('request', r => { if (/127\.0\.0\.1:8080/.test(r.url())) fsReqs.push({ url: r.url().split('?')[0], body: r.postData() || '' }); });
+    const clip = () => a.evaluate(() => navigator.clipboard.readText());
+    await group('pat-three').locator('[data-remcopy]').click();
+    await waitFor(a, () => /Copied/.test(document.querySelector('#payTable tr.paygroup[data-group="pat-three"]').textContent));
+    assert.equal(await clip(), msg('Hey Pat!', 2, 40));
+    await group('solo-one').locator('[data-remcopy]').click();
+    assert.equal(await clip(), msg('Hey!', 1, 20), 'no name -> "Hey!", singular wording');
+
+    await group('pat-three').locator('[data-remsms]').click();
+    const href = (await a.evaluate(() => window.__smsHrefs)).at(-1);
+    assert.ok(href.startsWith('sms:?&body='), 'no phone number: ' + href.slice(0, 20));
+    const body = href.slice('sms:?&body='.length);
+    assert.ok(!/[ $@()\n!']/.test(body), 'spaces, $, @, ( ), line breaks all encoded: ' + body);
+    assert.match(body, /send%20%2440%20%28%2420%20per%20bracket%29%20to%20%40nickydollars/);
+    assert.equal(decodeURIComponent(body), msg('Hey Pat!', 2, 40));
+    assert.ok(!/\d{10}|\+1/.test(href), 'no phone in the link');
+
+    await a.click('#btnCopyAllReminders');
+    await waitFor(a, () => /Copied 2 reminders \(\$60 owed\)/.test(document.getElementById('payStatus').textContent));
+    assert.equal(await clip(), '@pat-three\n' + msg('Hey Pat!', 2, 40) + '\n\n@solo_one\n' + msg('Hey!', 1, 20));
+    const extra = fsReqs.filter(r => !r.url.endsWith('/Listen/channel') || /addTarget/.test(decodeURIComponent(r.body)));
+    assert.deepEqual(extra.map(r => r.url), [], 'reminders use loaded data only: no reads, writes, queries or new listeners');
+
+    // filters and search keep the handle's real totals
+    await a.click('[data-payf="unpaid"]');
+    assert.equal(await a.locator('#payTable tbody tr[data-id]').count(), 3);
+    assert.match(await group('pat-three').textContent(), /3 brackets · 2 unpaid · \$40 owed/);
+    await a.click('[data-payf="paid"]');
+    assert.equal(await a.locator('#payTable tbody tr[data-id]').count(), 1);
+    assert.equal(await group('pat-three').locator('[data-remsms]').count(), 1, 'still remindable while showing only the paid row');
+    assert.equal(await group('solo-one').count(), 0);
+    await a.click('[data-payf="all"]');
+    await a.fill('#paySearch', 'solo');
+    assert.equal(await group('pat-three').count(), 0);
+    assert.equal(await group('solo-one').locator('[data-remcopy]').count(), 1);
+    await a.fill('#paySearch', '');
+
+    // ticking Paid updates the count and total; all paid -> "Paid in full", no buttons
+    const patIds = await a.evaluate(() => [...document.querySelectorAll('#payTable tr.unpaid[data-id]')].filter(r => /Pat Doe/.test(r.textContent)).map(r => r.dataset.id));
+    await a.check(`#payTable input[data-pay="${patIds[0]}"]`);
+    await waitFor(a, () => /1 unpaid · \$20 owed/.test(document.querySelector('#payTable tr.paygroup[data-group="pat-three"]').textContent));
+    await group('pat-three').locator('[data-remcopy]').click();
+    assert.equal(await clip(), msg('Hey Pat!', 1, 20));
+    await a.check(`#payTable input[data-pay="${patIds[1]}"]`);
+    await waitFor(a, () => /Paid in full/.test(document.querySelector('#payTable tr.paygroup[data-group="pat-three"]').textContent));
+    assert.equal(await group('pat-three').locator('[data-remcopy], [data-remsms]').count(), 0);
+    assert.ok(await group('pat-three').locator('button:disabled', { hasText: 'Paid in full' }).isVisible());
+    await a.click('#btnCopyAllReminders');
+    await waitFor(a, () => /Copied 1 reminder \(\$20 owed\)/.test(document.getElementById('payStatus').textContent));
+    assert.equal(await clip(), '@solo_one\n' + msg('Hey!', 1, 20));
+
+    // phone width: header buttons wrap, no sideways page scroll
+    await a.setViewportSize({ width: 375, height: 800 });
+    assert.ok(await a.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await ctx.close();
+
+    // members never get the reminder UI or any payment data
+    const m = await openPage();
+    assert.equal(await m.locator('#payTable tr.paygroup').count(), 0);
+    assert.ok(!(await m.locator('#btnCopyAllReminders').isVisible()));
+    await m.context().close();
   });
 });
