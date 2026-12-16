@@ -136,6 +136,10 @@
   .pane-head h2 span, .sec-title span{ color:var(--gold-bright); }
   .pane-body{ flex:1; min-height:0; overflow-y:auto; padding:12px 16px; }
 
+  .jackpot{ text-align:center; margin:4px 0 16px; }
+  .jackpot .jp-label{ font-family:'Oswald',sans-serif; letter-spacing:.12em; text-transform:uppercase; font-size:14px; color:rgba(246,243,234,0.8); }
+  .jackpot .jp-amt{ font-family:'Anton',sans-serif; font-size:clamp(44px,7vw,68px); line-height:1.15; color:var(--gold-bright); letter-spacing:.02em; }
+  .jackpot .jp-count{ font-size:14px; color:rgba(246,243,234,0.8); }
   .prelock{ text-align:center; padding:10px 4px; }
   .prelock .lockicon{ font-size:34px; }
   .prelock .count{ font-family:'Anton',sans-serif; font-size:clamp(26px,3.6vw,40px); color:var(--gold-bright); margin:8px 0 2px; letter-spacing:.02em; }
@@ -430,6 +434,7 @@
     <div class="pane-head"><h2>Leader<span>board</span></h2><span class="small" id="boardStatus"></span></div>
     <div class="pane-body">
       <div id="lbPrelock" class="prelock">
+        <div id="lbJackpot"></div>
         <div class="lockicon">🔒</div>
         <div class="count" id="lbCountdown">—</div>
         <div class="small" id="lbDeadlineText"></div>
@@ -664,7 +669,7 @@
         <input id="paySearch" type="search" placeholder="Search person or bracket" aria-label="Search person or bracket" style="max-width:260px;">
         <button class="btn btn-ghost btn-sm" id="btnCopyAllReminders">Copy all unpaid reminders</button>
       </div>
-      <label class="small chk"><input type="checkbox" id="chkShowPot" checked> Show the pot (one number) on the leaderboard to members</label>
+      <label class="small chk"><input type="checkbox" id="chkShowPot" checked> Show the jackpot (total + number of paid brackets) to everyone</label>
       <div class="small" id="payStatus">Loads with submissions below.</div>
       <div class="tablewrap"><table class="log paytable" id="payTable">
         <thead><tr><th>Name</th><th>Bracket</th><th>Venmo</th><th>Paid</th></tr></thead>

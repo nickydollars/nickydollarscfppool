@@ -295,7 +295,22 @@ function listenConfig(){
     houseRulesText = (snap.exists() && typeof snap.data().text === 'string') ? snap.data().text : '';
     renderHouseRules();
   }, e => console.error('rules listener', e));
+  onSnapshot(doc(db, 'config', 'jackpot'), snap => {   // optional extra: a failure here never affects the rest of the page
+    jackpot = snap.exists() ? snap.data() : null;
+    renderLanding(); renderLbJackpot();
+  }, e => console.error('jackpot listener', e));
 }
+
+/* Current jackpot, shown above the countdown until entries lock. config/jackpot {total, paidCount} is public
+   and written only by the admin's browser (publishJackpot). Nothing is shown while it is $0 or hidden. */
+let jackpot = null;
+function jackpotHtml(){
+  const total = jackpot && Number(jackpot.total), n = jackpot && Number(jackpot.paidCount);
+  if(!(total > 0) || !(n > 0) || entriesLocked()) return '';
+  return '<div class="jackpot"><div class="jp-label">Current Jackpot</div><div class="jp-amt">$' + total.toLocaleString('en-US') + '</div>' +
+    '<div class="jp-count">' + n.toLocaleString('en-US') + ' paid bracket' + (n === 1 ? '' : 's') + '</div></div>';
+}
+function renderLbJackpot(){ if(mounted) $('lbJackpot').innerHTML = jackpotHtml(); }
 function afterConfigSnapshot(){
   if(loaded.main && loaded.launch){ configState = 'ok'; resolveConfigReady(); }
   onStateChange();
@@ -468,7 +483,7 @@ function renderLanding(){
   else if(memberState === 'member' && p === 'prelaunch'){ note = 'You’re in. The bracket opens ' + fmtLaunch(opensAtMs) + '. Invite friends below.'; }
   else if(memberState === 'member'){ note = 'The bracket opens as soon as the teams are entered. Invite friends below.'; }
   else if(memberState !== 'checking'){ note = 'Invite-only. Entries open when the field is announced.'; }
-  el.innerHTML = html + (note ? '<div class="land-note' + (warn ? ' warn' : '') + '" id="landNote">' + esc(note) + '</div>' : '');
+  el.innerHTML = jackpotHtml() + html + (note ? '<div class="land-note' + (warn ? ' warn' : '') + '" id="landNote">' + esc(note) + '</div>' : '');
   updateLandingCountdown();
 }
 function updateLandingCountdown(){
@@ -937,6 +952,7 @@ function renderLbPanel(){
   if(!live){
     $('boardStatus').textContent = '';
     $('lbDeadlineText').textContent = fieldSet ? ('Entries lock ' + fmtET(deadlineMs)) : 'The field is set on Selection Day — Sunday, Dec 6.';
+    renderLbJackpot();
     updateCountdown();
   }
   syncLeaderboardListener();
@@ -993,7 +1009,7 @@ function renderLeaderboard(){
   const pot = $('potLine');
   const showPot = !!lbMeta && lbMeta.showPot !== false && typeof lbMeta.potPaid === 'number';
   pot.hidden = !showPot;
-  if(showPot) pot.textContent = 'Pot: $' + lbMeta.potPaid.toLocaleString('en-US');
+  if(showPot) pot.textContent = 'Jackpot: $' + lbMeta.potPaid.toLocaleString('en-US');
   if(!lbMeta || lbMeta.count == null){   // no standings built yet (the doc may only hold the pot)
     tbody.innerHTML = '';
     $('boardStatus').textContent = isAdmin ? 'No standings yet. Use "Rebuild leaderboard" in Admin.' : 'Standings will appear here shortly.';
@@ -1855,6 +1871,19 @@ async function writePotSummary(){   // members only ever see this one number (if
   const n = payRows.filter(r => r.paid).length;
   try{ await setDoc(doc(db, 'leaderboard', 'main'), {paidCount:n, potPaid:n * ENTRY_FEE, showPot:showPotSetting}, {merge:true}); }
   catch(e){ console.error('pot summary', e); }
+  publishJackpot();
+}
+/* The public number above the countdown. Reads the show/hide setting fresh, and stores zeros while hidden,
+   because anyone can read config/*. Only ever writes config/jackpot. */
+async function publishJackpot(){
+  try{
+    const [s, j] = await Promise.all([getDoc(doc(db, 'config', 'settings')), getDoc(doc(db, 'config', 'jackpot'))]);
+    const show = !s.exists() || s.data().showPotPublicly !== false;
+    const n = show ? payRows.filter(r => r.paid).length : 0;
+    const cur = j.exists() ? j.data() : {total:0, paidCount:0};
+    if(cur.paidCount === n && cur.total === n * ENTRY_FEE) return;   // nothing new to publish
+    await setDoc(doc(db, 'config', 'jackpot'), {total:n * ENTRY_FEE, paidCount:n});
+  }catch(e){ console.error('jackpot', e); $('payStatus').textContent = 'Could not update the public jackpot: ' + errText(e); }
 }
 document.querySelectorAll('[data-payf]').forEach(c => c.onclick = () => {
   payFilter = c.dataset.payf;
@@ -1867,7 +1896,8 @@ $('chkShowPot').onchange = async function(){
   try{
     await setDoc(doc(db, 'config', 'settings'), {showPotPublicly:showPotSetting}, {merge:true});
     await setDoc(doc(db, 'leaderboard', 'main'), {showPot:showPotSetting}, {merge:true});
-    $('payStatus').textContent = showPotSetting ? 'The pot is shown on the leaderboard.' : 'The pot is hidden from members.';
+    $('payStatus').textContent = showPotSetting ? 'The jackpot is shown to everyone.' : 'The jackpot is hidden.';
+    publishJackpot();
   }catch(e){ this.checked = !showPotSetting; showPotSetting = this.checked; $('payStatus').textContent = 'Save failed: ' + errText(e); }
 };
 async function loadSubmissions(){
@@ -1879,11 +1909,13 @@ async function loadSubmissions(){
   try{ [bSnap, pSnap] = await Promise.all([getDocs(collection(db, 'brackets')), getDocs(collection(db, 'payments')), reqLoaded ? null : loadRequests()]); }
   catch(e){ status.textContent = 'Could not load: ' + errText(e); return; }
   const pay = Object.fromEntries(pSnap.docs.map(d => [d.id, d.data()]));
+  const fromServer = !bSnap.metadata.fromCache && !pSnap.metadata.fromCache;   // never publish a jackpot from an offline, partial read
   const rows = bSnap.docs.map(d => ({id:d.id, ...d.data(), venmo:(pay[d.id] || {}).venmo || '', paid:(pay[d.id] || {}).paid === true, uid:(pay[d.id] || {}).uid || ''}));
-  if(!rows.length){ status.textContent = 'No brackets submitted yet.'; renderPayments([]); return; }
+  if(!rows.length){ status.textContent = 'No brackets submitted yet.'; renderPayments([]); if(fromServer) publishJackpot(); return; }
   rows.sort((a,b) => (tsMs(a.ts)||0) - (tsMs(b.ts)||0));
   status.textContent = rows.length + ' bracket' + (rows.length===1?'':'s') + ' submitted';
   renderPayments(rows);
+  if(fromServer) publishJackpot();   // also catches deleted brackets and brackets marked paid before this existed
   tbody.innerHTML = rows.map((d,i) =>
     '<tr><td>' + esc(d.name) + '</td><td>' + esc(bracketLabel(d)) + '</td><td>' + esc(d.venmo || '—') + '</td><td>' + (d.ts ? fmtET(d.ts) : '—') + '</td><td>' +
     esc(d.picks && d.picks.final ? teamOf(d.picks.final).name : '—') + '</td><td>' + (d.tiebreak != null ? esc(d.tiebreak) : '—') +
