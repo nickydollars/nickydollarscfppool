@@ -136,6 +136,25 @@
   .pane-head h2 span, .sec-title span{ color:var(--gold-bright); }
   .pane-body{ flex:1; min-height:0; overflow-y:auto; padding:12px 16px; }
 
+  /* after lock: leaderboard | games | trash talk. Medium screens put the games on their own row below. */
+  .toprow.has-games{ max-width:1500px; grid-template-columns:1.25fr 1fr 1fr; }
+  .gm{ padding:12px 0; border-bottom:1px solid var(--line); }
+  .gm:first-child{ padding-top:2px; }
+  .gm:last-child{ border-bottom:0; }
+  .gm-row{ margin:0 0 9px; }
+  .gm-line{ display:flex; align-items:center; gap:8px; font-size:15px; }
+  .gm-seed{ flex:none; min-width:24px; padding:2px 4px; border-radius:5px; text-align:center; font-size:12px; font-weight:700; }
+  .gm-nm{ flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; }
+  .gm-won{ color:#7ee0a8; font-size:12px; white-space:nowrap; }
+  .gm-pct{ font-family:'Oswald',sans-serif; font-size:19px; color:var(--gold-bright); }
+  .gm-bar{ height:7px; margin-top:5px; border-radius:4px; background:rgba(255,255,255,0.1); overflow:hidden; }
+  .gm-bar i{ display:block; height:100%; border-radius:4px; background:var(--gold-bright); }
+  .gm-row.lost .gm-nm, .gm-row.lost .gm-pct{ opacity:.6; }
+  .gm-row.lost .gm-bar i{ opacity:.4; }
+  @media screen and (min-width:900px) and (max-width:1199px){
+    .toprow.has-games{ grid-template-columns:1fr 1fr; }
+    .has-games #games{ order:1; grid-column:1 / -1; height:auto; min-height:0; }
+  }
   .jackpot{ text-align:center; margin:4px 0 16px; }
   .jackpot .jp-label{ font-family:'Oswald',sans-serif; letter-spacing:.12em; text-transform:uppercase; font-size:14px; color:rgba(246,243,234,0.8); }
   .jackpot .jp-amt{ font-family:'Anton',sans-serif; font-size:clamp(44px,7vw,68px); line-height:1.15; color:var(--gold-bright); letter-spacing:.02em; }
@@ -237,6 +256,7 @@
   table.lb tbody tr:hover, table.lb tbody tr:focus-visible{ background:rgba(240,192,64,0.12); }
   table.lb tbody tr:focus-visible{ outline:2px solid var(--gold-bright); outline-offset:-2px; }
   .lb-name{ display:block; }
+  @media screen and (min-width:900px){ .has-games table.lb th, .has-games table.lb td{ padding-left:8px; padding-right:8px; } }
   .lb-sub{ display:none; font-size:12px; color:rgba(246,243,234,0.55); margin-top:2px; }
   .lb-sub.show{ display:block; }
   .chip-sub{ opacity:.75; font-weight:400; }
@@ -271,7 +291,8 @@
     .topnav .navin{ padding:0 10px; gap:2px; }
     .topnav a{ font-size:13px; padding:7px 9px; letter-spacing:.04em; }
     .topnav a.navadmin{ font-size:11.5px; }
-    .toprow{ grid-template-columns:1fr; padding:0 12px; gap:16px; }
+    .toprow, .toprow.has-games{ grid-template-columns:minmax(0,1fr); padding:0 12px; gap:16px; }
+    #games.pane{ order:1; height:auto; min-height:0; }   /* phones: leaderboard, trash talk, games */
     .rulesec{ padding:0 12px; }
     .rules-body{ grid-template-columns:1fr; gap:10px; }
     .setgrid{ grid-template-columns:1fr; }
@@ -460,7 +481,11 @@
     </div>
   </section>
 
-
+  <!-- ============ THIS ROUND'S GAMES + pool pick percentages (after lock) ============ -->
+  <section id="games" class="pane" hidden>
+    <div class="pane-head"><h2>Pool <span>Picks</span></h2><span class="small" id="gamesRound"></span></div>
+    <div class="pane-body" id="gamesBody"></div>
+  </section>
 </div>
 
 <div id="lbDetailWrap" class="secwrap" style="display:none;">

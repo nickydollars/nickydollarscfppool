@@ -1279,4 +1279,53 @@ describe('app against the emulators', () => {
     assert.ok(!/555-?01|5550/.test(await a.evaluate(() => document.getElementById('payTable').innerText)), 'no numbers shown in Payments');
     await a.context().close();
   });
+
+  test('Pool Picks: hidden before lock; live picks only; opponent does not matter; next round after the last result; brackets untouched', async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (const c of ['brackets', 'payments', 'leaderboard', 'official']) for (const x of (await getDocs(collection(d, c))).docs) await deleteDoc(x.ref);
+      const base = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
+      const all = [
+        { ...base, r89: 9 },                              // the example: expected 9, but has 1 beating it -> counts for 1
+        { ...base, r89: 9 },
+        { ...base, q1: 8, s1: 8, final: 8 },              // counts for 8
+        { ...base, r89: 9, q1: 9, s1: 9, final: 9 },      // 9 is out -> not counted in q1
+      ];
+      for (const [i, picks] of all.entries()) await setDoc(doc(d, 'brackets', 'poolpicks' + i), { name: 'P' + i, slot: 1, picks, tiebreak: 50, ts: Timestamp.fromMillis(1.79e12 + i) });
+    });
+    const results = picks => env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'official/main'), { picks, finalTotal: null, updatedAt: Timestamp.now() }));
+    const before = JSON.stringify(await dbDocs('brackets'));
+    await setConfig(env, OPEN);
+    const pre = await openPage();
+    assert.ok(await pre.locator('#games').isHidden(), 'not shown before lock');
+    await pre.context().close();
+
+    await setConfig(env, LOCKED); await results({ r89: 8 });
+    await rebuildAsAdmin();
+    const m = await openPage();
+    const game = id => m.evaluate(id => { const g = document.querySelector(`[data-game="${id}"]`); return { pct: [...g.querySelectorAll('.gm-pct')].map(x => x.textContent), note: g.querySelector('.gm-note').textContent, won: g.querySelectorAll('.gm-won').length }; }, id);
+    await waitFor(m, () => document.querySelectorAll('#games .gm').length === 4);
+    assert.equal(await text(m, '#gamesRound'), 'First Round');
+    assert.deepEqual(await game('r89'), { pct: ['25%', '75%'], note: '4 of 4 brackets still alive in this game', won: 1 });
+    const x = await m.evaluate(() => ['leaderboard', 'games', 'trashtalk'].map(id => document.getElementById(id).getBoundingClientRect().left));
+    assert.ok(x[0] < x[1] && x[1] < x[2], 'desktop: leaderboard | games | trash talk');
+
+    await results({ r89: 8, r710: 7, r611: 6, r512: 5 });   // no reload, no rebuild needed
+    await waitFor(m, () => document.getElementById('gamesRound').textContent === 'Quarterfinals');
+    assert.deepEqual(await game('q1'), { pct: ['67%', '33%'], note: '3 of 4 brackets still alive in this game', won: 0 });
+    assert.deepEqual((await game('q2')).pct, ['100%', '0%']);
+    await results({ r89: 8, r710: 7, r611: 6, r512: 5, q1: 8, q2: 7, q3: 6, q4: 5 });
+    await waitFor(m, () => document.getElementById('gamesRound').textContent === 'Semifinals');
+    assert.deepEqual((await game('s1')).pct, ['100%', '0%']);
+    assert.deepEqual(await game('s2'), { pct: ['—', '—'], note: 'No bracket has either team winning this game.', won: 0 });
+    await results({ r89: 8, r710: 7, r611: 6, r512: 5, q1: 8, q2: 7, q3: 6, q4: 5, s1: 8, s2: 7, final: 8 });
+    await waitFor(m, () => document.getElementById('gamesRound').textContent === 'National Championship');
+    assert.equal((await game('final')).won, 1, 'the title game stays up with its winner');
+    await m.setViewportSize({ width: 390, height: 844 });
+    const y = await m.evaluate(() => ['leaderboard', 'trashtalk', 'games'].map(id => document.getElementById(id).getBoundingClientRect().top));
+    assert.ok(y[0] < y[1] && y[1] < y[2], 'phone: leaderboard, trash talk, games');
+    assert.ok(await m.evaluate(() => document.documentElement.scrollWidth) <= 390);
+    await m.context().close();
+    assert.equal(JSON.stringify(await dbDocs('brackets')), before, 'brackets and timestamps are unchanged');
+  });
 });
