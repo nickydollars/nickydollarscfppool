@@ -544,6 +544,7 @@ function unmountLive(){
   if(chatMounted) moveChat($('chatLandingSlot'));   // the chat lives on outside the live site
   if(paneIO){ paneIO.disconnect(); paneIO = null; }
   ['leaderboard','mybracket'].forEach(id => { const el = $(id); if(el) navIO.unobserve(el); onScreen.delete(id); });
+  lbPanes.clear();
   $('liveMount').innerHTML = '';
   mounted = false; lbInView = false;
   lbMeta = null; lbPages = {}; lbEntries = [];
@@ -648,11 +649,13 @@ function wireLive(){
   ['inpName','inpBn'].forEach(id => $(id).addEventListener('change', syncChatAuthorDefault));
 
   // Listeners attach only while their panel is on screen and the tab is visible
+  // (the leaderboard and the games panel share the same two docs)
   paneIO = new IntersectionObserver(entries => entries.forEach(en => {
-    if(en.target.id === 'leaderboard'){ lbInView = en.isIntersecting; syncLeaderboardListener(); }
+    if(en.isIntersecting) lbPanes.add(en.target.id); else lbPanes.delete(en.target.id);
+    lbInView = lbPanes.size > 0; syncLeaderboardListener();
     // Trash Talk is not tied to scrolling: it loads only after a tap on "Show Trash Talk" (see chatOpen).
   }));
-  paneIO.observe($('leaderboard'));
+  paneIO.observe($('leaderboard')); paneIO.observe($('games'));
   ['leaderboard','mybracket'].forEach(id => navIO.observe($(id)));
 }
 
@@ -923,9 +926,11 @@ function rankEntries(entries, officialTotal){
    ===================================================================== */
 const LB_PAGE_ROWS = 1000;
 const BRACKET_CACHE_TTL = 24 * 3600e3;
+let lbOfficialLoaded = false;
 let lbEntries = [], lbOfficial = {}, lbOfficialTotal = null;
 let lbPages = {}, lbMeta = null, lbDetailCurrent = null;          // page id -> rows; meta from leaderboard/main
 let lbUnsubs = [], lbPageUnsubs = {}, lbInView = false;
+const lbPanes = new Set();   // which of the two panels are on screen
 function canListBrackets(){ return isAdmin || entriesLocked(); }
 function lbPageId(i){ return i === 0 ? 'main' : 'p' + (i + 1); }
 function slimBracket(d){ const x = d.data(); return {name:x.name, bracketName:x.bracketName, slot:x.slot, picks:x.picks || {}, tiebreak:x.tiebreak, ts:tsMs(x.ts)}; }
@@ -955,6 +960,7 @@ function renderLbPanel(){
     renderLbJackpot();
     updateCountdown();
   }
+  renderGames();
   syncLeaderboardListener();
 }
 function updateCountdown(){
@@ -980,6 +986,7 @@ function syncLeaderboardListener(){
     lbUnsubs.push(onSnapshot(doc(db, 'official', 'main'), snap => {   // only for ✓/✗ marks in the picks view
       const o = snap.exists() ? snap.data() : {};
       lbOfficial = o.picks || {}; lbOfficialTotal = o.finalTotal != null ? o.finalTotal : null;
+      lbOfficialLoaded = true; renderGames();
     }, onErr));
   } else if(!want && lbUnsubs.length){
     detachLeaderboard();
@@ -998,8 +1005,56 @@ function detachLeaderboard(){
   Object.values(lbPageUnsubs).forEach(u => u()); lbPageUnsubs = {};
 }
 
+/* =====================================================================
+   POOL PICKS — the current round's games (after lock) and how the pool picked them.
+   A bracket counts for a team if it has that team winning this game, whoever it expected the opponent to be.
+   Brackets whose pick is already out are left out, so a game's two percentages always add up to 100.
+   counts = {gameId: {seed: number of brackets}} from leaderboard/main, written by rebuildLeaderboard().
+   ===================================================================== */
+function countPicks(allPicks){
+  const counts = {};
+  MATCHES.forEach(m => { counts[m.id] = {}; });
+  allPicks.forEach(p => MATCHES.forEach(m => { const t = p[m.id]; if(t) counts[m.id][t] = (counts[m.id][t] || 0) + 1; }));
+  return counts;
+}
+function currentRound(official){   // the first round with a game still to finish; the title game stays up at the end
+  const r = ROUNDS.find(rd => MATCHES.some(m => m.round === rd.key && !official[m.id]));
+  return r ? r.key : 'F';
+}
+function gameShare(counts, matchId, teams){   // {live: brackets still alive in this game, pct: [a, b] or null}
+  const [a, b] = teams.map(t => (t && counts[matchId] && counts[matchId][t]) || 0), live = a + b;
+  if(!live) return {live:0, pct:null};
+  let pa = Math.round(100 * a / live);
+  if(a && b) pa = Math.min(99, Math.max(1, pa));   // never 0% or 100% while both teams have a pick
+  return {live:live, pct:[pa, 100 - pa]};
+}
+function renderGames(){
+  if(!mounted) return;
+  const show = canListBrackets() && fieldSet;
+  $('games').hidden = !show;
+  $('liveMount').querySelector('.toprow').classList.toggle('has-games', show);
+  if(!show) return;
+  if(!lbOfficialLoaded || !lbMeta){ $('gamesRound').textContent = ''; $('gamesBody').innerHTML = '<div class="small">' + (lbOfficialLoaded && lbUnsubs.length ? 'Pool picks will appear here shortly.' : 'Loading…') + '</div>'; return; }
+  const round = currentRound(lbOfficial), counts = lbMeta.counts || null, total = lbMeta.count || 0;
+  $('gamesRound').textContent = ROUND_META[round].label;
+  $('gamesBody').innerHTML = ORDER[round].map(id => {
+    const teams = getTeams(MBY[id], lbOfficial), won = lbOfficial[id] || null, s = gameShare(counts || {}, id, teams);
+    return '<div class="gm" data-game="' + id + '">' + teams.map((seed, i) => {
+      if(!seed) return '<div class="gm-row"><div class="gm-line"><span class="gm-nm">TBD</span></div></div>';
+      const t = teamOf(seed), pct = s.pct ? s.pct[i] : null;
+      return '<div class="gm-row' + (won && won !== seed ? ' lost' : '') + '"><div class="gm-line">' +
+        '<span class="gm-seed" style="background:' + esc(t.color) + ';color:' + contrastText(t.color) + '">' + seed + '</span>' +
+        '<span class="gm-nm">' + esc(t.name) + '</span>' + (won === seed ? '<span class="gm-won">✓ Won</span>' : '') +
+        '<span class="gm-pct">' + (pct == null ? '—' : pct + '%') + '</span></div>' +
+        '<div class="gm-bar" aria-hidden="true"><i style="width:' + (pct || 0) + '%"></i></div></div>';
+    }).join('') + '<div class="small gm-note">' + (!counts ? 'Percentages will appear here shortly.'
+      : s.live ? s.live + ' of ' + total + ' bracket' + (total === 1 ? '' : 's') + ' still alive in this game' : 'No bracket has either team winning this game.') + '</div></div>';
+  }).join('');
+}
+
 function renderLeaderboard(){
   if(!mounted || !lbPages) return;
+  renderGames();
   const tbody = document.querySelector('#lbTable tbody');
   const pages = (lbMeta && lbMeta.pages) || 1;
   const rows = [];
@@ -1067,7 +1122,8 @@ async function rebuildLeaderboard(){
     const chunk = rows.slice(i * LB_PAGE_ROWS, (i + 1) * LB_PAGE_ROWS);
     batch.set(doc(db, 'leaderboard', lbPageId(i)), i === 0
       ? {updatedAt:serverTimestamp(), pages:pages, count:rows.length, finals:Object.keys(picks).length, rows:chunk,
-         paidCount:paidCount, potPaid:paidCount * ENTRY_FEE, showPot:showPot}
+         paidCount:paidCount, potPaid:paidCount * ENTRY_FEE, showPot:showPot,
+         counts:countPicks(bSnap.docs.map(d => d.data().picks || {}))}
       : {updatedAt:serverTimestamp(), rows:chunk});
   }
   for(let i = pages; i < oldPages; i++) batch.delete(doc(db, 'leaderboard', lbPageId(i)));
@@ -1278,7 +1334,7 @@ async function autoRebuildIfStale(){
   try{
     const m = await getDoc(doc(db, 'leaderboard', 'main'));
     const built = m.exists() && m.data().updatedAt ? tsMs(m.data().updatedAt) : 0;
-    if(built < deadlineMs) await rebuildWithMessage();
+    if(built < deadlineMs || !m.data().counts) await rebuildWithMessage();
   }catch(e){ console.error('auto rebuild', e); }
 }
 let adminLoaded = false;

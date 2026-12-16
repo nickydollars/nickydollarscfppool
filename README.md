@@ -71,6 +71,9 @@ Two ways in, both enforced by `firestore.rules`:
 - They are computed in the **admin's browser** with the same scoring code: automatically when official results are saved or a bracket is deleted after lock, when the admin opens Admin after the deadline and the standings are older than it, and with **Rebuild leaderboard**.
 - **After the deadline, open Admin once** (or press Rebuild) so the standings exist. Members can read them only after lock.
 - The Leaderboard panel listens to that one doc. A full bracket is read by id only when someone clicks a row, and kept in the browser for 24 hours.
+- **Pool Picks** (after lock, next to Trash Talk; under it on phones) shows the current round's games and the share of brackets on each team. It uses `leaderboard/main.counts` (`{gameId: {seed: brackets}}`, written by the same rebuild) and the official results.
+  - A bracket counts for a team if it has that team winning that game, even if it expected a different opponent. Brackets whose pick is already out are left out, so the two sides add up to 100%.
+  - It moves to the next round when the last result of the current round is saved.
 
 ## Payments and the pot
 
