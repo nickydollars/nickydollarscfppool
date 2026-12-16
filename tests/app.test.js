@@ -850,12 +850,41 @@ describe('app against the emulators', () => {
     await a.context().close();
   });
 
+  test('jackpot above the countdown: public, live, follows Paid and the hide setting, never touches brackets', async () => {
+    await setConfig(env, OPEN);
+    const before = JSON.stringify(await dbDocs('brackets'));
+    const a = await openPage(undefined, { k: null, expect: null });
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.querySelectorAll('#payTable tbody tr[data-id]').length >= 3);
+    const m = await openPage();
+    const v = await openPage(undefined, { k: null, expect: 'landing' });   // a visitor with no invite
+    for (const [p, sel] of [[m, '#lbJackpot'], [v, '#landing']]) {
+      await waitFor(p, s => document.querySelector(s + ' .jp-amt')?.textContent === '$20', sel);
+      assert.equal(await text(p, sel + ' .jp-count'), '1 paid bracket');
+    }
+    assert.ok(await m.evaluate(() => document.querySelector('.jp-amt').getBoundingClientRect().bottom <= document.getElementById('lbCountdown').getBoundingClientRect().top), 'above the countdown');
+    const other = await a.evaluate(() => document.querySelector('#payTable input[data-pay]:not(:checked)').dataset.pay);
+    await a.check(`#payTable input[data-pay="${other}"]`);
+    for (const p of [m, v]) await waitFor(p, () => document.querySelector('.jp-amt')?.textContent === '$40' && document.querySelector('.jp-count').textContent === '2 paid brackets');
+    await waitFor(a, () => document.getElementById('psPaid').textContent === '2');
+    await a.uncheck('#chkShowPot');
+    for (const p of [m, v]) await waitFor(p, () => !document.querySelector('.jackpot'));
+    const hidden = (await dbDocs('config')).find(d => d.id === 'jackpot');
+    assert.equal(hidden.total, 0); assert.equal(hidden.paidCount, 0);
+    await a.check('#chkShowPot');
+    await waitFor(v, () => document.querySelector('.jp-amt')?.textContent === '$40');
+    await a.uncheck(`#payTable input[data-pay="${other}"]`);
+    await waitFor(v, () => document.querySelector('.jp-amt')?.textContent === '$20');
+    assert.equal(JSON.stringify(await dbDocs('brackets')), before, 'brackets and their timestamps are unchanged');
+    for (const p of [a, m, v]) await p.context().close();
+  });
+
   test('pot on the leaderboard: one number for members after lock; hidden when showPotPublicly is off', async () => {
     await setConfig(env, LOCKED);
     await rebuildAsAdmin();
     const m = await openPage();
     await waitFor(m, () => !document.getElementById('potLine').hidden);
-    assert.equal(await text(m, '#potLine'), 'Pot: $20');
+    assert.equal(await text(m, '#potLine'), 'Jackpot: $20');
     await m.context().close();
     const a = await openPage(undefined, { k: null, expect: null });
     await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);

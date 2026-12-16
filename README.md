@@ -76,8 +76,9 @@ Two ways in, both enforced by `firestore.rules`:
 
 - **Admin → Payments** lists one row per bracket (person, bracket, Venmo) with a **Paid** checkbox that saves immediately to `payments/{bracketId}` (`paid`, `paidAt`). Payments stay admin-read-only; a member re-saving a bracket can't change `paid`/`paidAt` (rules).
 - The header shows brackets entered, paid count, **pot collected** (paid × $20) and **still owed** (unpaid × $20).
-- Members see only one number, **Pot: $X**, on the leaderboard (after lock). The admin's browser writes `potPaid`/`paidCount` into `leaderboard/main` when a box is toggled or the leaderboard is rebuilt.
-- To hide the pot from members: untick **Show the pot … on the leaderboard** in Admin → Payments. That saves `config/settings.showPotPublicly` (default true) and mirrors it to `leaderboard/main.showPot`.
+- **Before lock**, everyone who opens the site (invited or not) sees **Current Jackpot $X** and the number of paid brackets, above the countdown. It comes from `config/jackpot` (`{total, paidCount}`, public read, admin write), which the admin's browser updates when a Paid box is toggled or Admin is opened. Nothing shows while it is $0.
+- **After lock**, members see **Jackpot: $X** on the leaderboard. The admin's browser writes `potPaid`/`paidCount` into `leaderboard/main` when a box is toggled or the leaderboard is rebuilt.
+- To hide the jackpot in both places: untick **Show the jackpot … to everyone** in Admin → Payments. That saves `config/settings.showPotPublicly` (default true) and mirrors it to `leaderboard/main.showPot`; `config/jackpot` is set to zeros while hidden.
 
 ## Printing / PDF
 
