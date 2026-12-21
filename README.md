@@ -74,6 +74,7 @@ Two ways in, both enforced by `firestore.rules`:
 - **Pool Picks** (after lock, next to Trash Talk; under it on phones) shows the current round's games and the share of brackets on each team. It uses `leaderboard/main.counts` (`{gameId: {seed: brackets}}`, written by the same rebuild) and the official results.
   - A bracket counts for a team if it has that team winning that game, even if it expected a different opponent. Brackets whose pick is already out are left out, so the two sides add up to 100%.
   - It moves to the next round when the last result of the current round is saved.
+- **Percentages on the bracket:** after lock, My Bracket and any bracket opened from the leaderboard show the pool's percentages for finished rounds and the current round, with a line naming the real matchup. A round appears once the round before it is complete. When a result is saved, its line says **Expected** (most live picks had the winner), **Upset** (fewer than half did) or **Even split**. They are not printed.
 
 ## Payments and the pot
 

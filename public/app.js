@@ -161,15 +161,35 @@ function cleanPicks(picks){
   }));
 }
 
-function teamBtnHTML(matchId, seed, slot, picked, editable, state){
+function teamBtnHTML(matchId, seed, slot, picked, editable, state, pct){
   if(!seed) return '<button class="teambtn tbd" disabled>TBD</button>';
   const t = teamOf(seed);
-  const cls = 'teambtn' + (picked?' picked':'') + (editable?'':' ro') + (state?(' '+state):'');
+  const cls = 'teambtn' + (picked?' picked':'') + (pct != null?' has-pct':'') + (editable?'':' ro') + (state?(' '+state):'');
   const bye = (slot && slot.seed && slot.seed <= 4) ? '<span class="bye">BYE</span>' : '';
   return '<button class="' + cls + '" ' + (editable?'':'disabled ') + 'data-match="' + matchId + '" data-team="' + seed + '">' +
     '<span class="seed" style="background:' + esc(t.color) + ';color:' + contrastText(t.color) + '">' + seed + '</span><span class="dot" style="background:' + esc(t.color) + '"></span>' +
-    '<span class="nm">' + esc(t.name) + '</span>' + bye + '</button>';
+    '<span class="nm">' + esc(t.name) + '</span>' + bye + (pct != null ? '<span class="pct">' + pct + '%</span>' : '') + '</button>';
 }
+
+/* Pool percentages on a bracket (opts.share), after lock only: finished rounds plus the current one, so a round
+   appears when the round before it is complete (the moment Pool Picks moves on). Same numbers as Pool Picks.
+   In later rounds a bracket can show teams that never met, so the line under each game names the two real teams;
+   a team that isn't in the real game gets no percentage. Once a result is saved the line compares the winner
+   with what most brackets still alive in that game picked: Expected, Upset or Even split. */
+function bracketShare(m){   // {pct:{seed: n}, note} or null
+  if(!canListBrackets() || !lbOfficialLoaded || !lbMeta || !lbMeta.counts) return null;
+  const order = ROUNDS.map(r => r.key);
+  if(order.indexOf(m.round) > order.indexOf(currentRound(lbOfficial))) return null;
+  const teams = getTeams(m, lbOfficial);
+  if(!teams[0] || !teams[1]) return null;
+  const s = gameShare(lbMeta.counts, m.id, teams), nm = i => esc(teamOf(teams[i]).name) + (s.pct ? ' (' + s.pct[i] + '%)' : '');
+  const w = teams.indexOf(lbOfficial[m.id]), votes = (lbMeta.counts[m.id] || {})[lbOfficial[m.id]] || 0;
+  const kind = !s.live ? 'No picks for either team' : w < 0 ? '' : votes * 2 > s.live ? 'Expected' : votes * 2 < s.live ? 'Upset' : 'Even split';
+  return {pct: s.pct ? {[teams[0]]:s.pct[0], [teams[1]]:s.pct[1]} : {},
+    note:'<div class="gm-result' + (kind === 'Upset' ? ' upset' : '') + '">' + (kind ? '<b>' + kind + ':</b> ' : '') +
+      (w < 0 ? nm(0) + ' vs ' + nm(1) : nm(w) + ' beat ' + nm(1 - w)) + '</div>'};
+}
+function renderMyBracket(){ renderBracket(bracketPickEl, myPicks, {editable: entriesOpen(), share: !entriesOpen()}); }
 
 function renderBracket(container, picks, opts){
   opts = opts || {};
@@ -186,9 +206,10 @@ function renderBracket(container, picks, opts){
         if(!official || !seed || picks[id] !== seed || !official[id]) return '';
         return official[id] === seed ? 'correct' : 'wrong';
       };
+      const sh = opts.share ? bracketShare(m) : null;
       html += '<div class="match" style="grid-row:' + start + '/' + end + '">' +
-        teamBtnHTML(id, a, m.slots[0], picks[id] === a && !!a, editable, stateFor(a)) +
-        teamBtnHTML(id, b, m.slots[1], picks[id] === b && !!b, editable, stateFor(b)) + '</div>';
+        teamBtnHTML(id, a, m.slots[0], picks[id] === a && !!a, editable, stateFor(a), sh && sh.pct[a]) +
+        teamBtnHTML(id, b, m.slots[1], picks[id] === b && !!b, editable, stateFor(b), sh && sh.pct[b]) + (sh ? sh.note : '') + '</div>';
     });
     html += '</div></div>';
   });
@@ -197,6 +218,7 @@ function renderBracket(container, picks, opts){
     '<div class="cup">🏆</div><div class="label">2026-27 National Champion</div>' +
     '<div class="blank">' + (champ ? esc(champ.name) : '—') + '</div></div></div></div>';
   container.innerHTML = html;
+  container.classList.toggle('shared', html.includes('class="gm-result'));   // taller rows for the extra line
 
   container.onclick = null;
   if(editable){
@@ -403,7 +425,7 @@ function onStateChange(){
   placeRules();
   renderNav(); renderLanding(); updateBanner(); renderAdminPreview(); renderInvitePanel(); renderRequestCard();
   if(mounted){
-    renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+    renderMyBracket();
     updateProgress();
     renderLbPanel();
   }
@@ -606,13 +628,13 @@ function placeChat(){
 function wireLive(){
   bracketPickEl = $('bracketPick');
   bracketPickEl._onChange = updateProgress;
-  renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+  renderMyBracket();
   updateProgress();
 
   $('btnReset').onclick = function(){
     if(!confirm('Clear all your picks?')) return;
     Object.keys(myPicks).forEach(k => delete myPicks[k]);
-    renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+    renderMyBracket();
     updateProgress();
     setSaveMsg('msg','');
   };
@@ -632,7 +654,7 @@ function wireLive(){
     Object.keys(myPicks).forEach(k => delete myPicks[k]);
     $('inpBn').value = ''; $('inpTb').value = '';
     document.querySelectorAll('#myList .chip').forEach(c => c.classList.remove('on'));
-    renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+    renderMyBracket();
     updateProgress();
     setSaveMsg('msg', 'Starting a new bracket. Make your picks, then Save.');
   };
@@ -649,13 +671,13 @@ function wireLive(){
   ['inpName','inpBn'].forEach(id => $(id).addEventListener('change', syncChatAuthorDefault));
 
   // Listeners attach only while their panel is on screen and the tab is visible
-  // (the leaderboard and the games panel share the same two docs)
+  // (the leaderboard, the games panel and the percentages on My Bracket share the same two docs)
   paneIO = new IntersectionObserver(entries => entries.forEach(en => {
     if(en.isIntersecting) lbPanes.add(en.target.id); else lbPanes.delete(en.target.id);
     lbInView = lbPanes.size > 0; syncLeaderboardListener();
     // Trash Talk is not tied to scrolling: it loads only after a tap on "Show Trash Talk" (see chatOpen).
   }));
-  paneIO.observe($('leaderboard')); paneIO.observe($('games'));
+  ['leaderboard','games','mybracket'].forEach(id => paneIO.observe($(id)));
   ['leaderboard','mybracket'].forEach(id => navIO.observe($(id)));
 }
 
@@ -718,7 +740,7 @@ function loadBracketData(d){
   $('inpName').value = d.name || '';
   $('inpBn').value = bracketLabel(d) === (d.bracketName || '').trim() ? d.bracketName : '';
   $('inpTb').value = d.tiebreak != null ? d.tiebreak : '';
-  renderBracket(bracketPickEl, myPicks, {editable: entriesOpen()});
+  renderMyBracket();
   updateProgress();
   renderMyList();
   syncChatAuthorDefault();
@@ -930,7 +952,7 @@ let lbOfficialLoaded = false;
 let lbEntries = [], lbOfficial = {}, lbOfficialTotal = null;
 let lbPages = {}, lbMeta = null, lbDetailCurrent = null;          // page id -> rows; meta from leaderboard/main
 let lbUnsubs = [], lbPageUnsubs = {}, lbInView = false;
-const lbPanes = new Set();   // which of the two panels are on screen
+const lbPanes = new Set();   // which of the panels that use them are on screen
 function canListBrackets(){ return isAdmin || entriesLocked(); }
 function lbPageId(i){ return i === 0 ? 'main' : 'p' + (i + 1); }
 function slimBracket(d){ const x = d.data(); return {name:x.name, bracketName:x.bracketName, slot:x.slot, picks:x.picks || {}, tiebreak:x.tiebreak, ts:tsMs(x.ts)}; }
@@ -1030,6 +1052,7 @@ function gameShare(counts, matchId, teams){   // {live: brackets still alive in 
 }
 function renderGames(){
   if(!mounted) return;
+  if(!entriesOpen()) renderMyBracket();   // refresh the pool percentages
   const show = canListBrackets() && fieldSet;
   $('games').hidden = !show;
   $('liveMount').querySelector('.toprow').classList.toggle('has-games', show);
@@ -1089,7 +1112,7 @@ function renderLeaderboard(){
       try{ d = await fetchBracket(entry.id); }catch(err){ console.error(err); }
       if(!mounted) return;
       $('lbDetailMeta').textContent = 'Tiebreak: ' + (entry.tiebreak != null ? entry.tiebreak : '—') + (d ? '' : ' · could not load these picks');
-      if(d){ renderBracket($('bracketLbDetail'), d.picks, {editable:false, official:lbOfficial}); lbDetailCurrent = {...d, name:entry.name, bracketName:entry.bracketName}; }
+      if(d){ renderBracket($('bracketLbDetail'), d.picks, {editable:false, official:lbOfficial, share:true}); lbDetailCurrent = {...d, name:entry.name, bracketName:entry.bracketName}; }
     };
   });
   const finals = lbMeta.finals != null ? lbMeta.finals : '?';
