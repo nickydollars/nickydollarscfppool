@@ -240,6 +240,14 @@
   .teambtn.wrong.picked{ background:#fde7e3; color:#a8402f; text-decoration:line-through; }
   .bye{ font-family:'Oswald',sans-serif; font-size:9px; letter-spacing:.08em; background:var(--navy); color:var(--gold-bright); border-radius:4px; padding:1px 5px; margin-left:auto; }
   .teambtn.picked .bye{ margin-left:6px; }
+  .teambtn .pct{ display:inline-block; margin-left:auto; font-family:'Oswald',sans-serif; font-size:14px; }
+  .teambtn.has-pct.picked::after{ margin-left:0; }
+  .teambtn.has-pct .bye{ display:none; }   /* room for the percentage */
+  .bracket.shared .round{ grid-template-rows:repeat(4, minmax(144px,1fr)); }
+  .teambtn.has-pct.wrong.picked{ text-decoration:none; }
+  .teambtn.has-pct.wrong.picked .nm{ text-decoration:line-through; }
+  .gm-result{ padding:5px 12px; font-size:12px; background:#ece7da; color:var(--navy); border-top:1px solid rgba(0,0,0,.08); }
+  .gm-result.upset{ background:#ffe1b8; }
   .round:not(:first-child) .match::before{ content:""; position:absolute; left:-18px; top:50%; width:16px; height:1.5px; background:var(--gold); }
   .champion-col{ display:flex; align-items:center; justify-content:center; }
   .trophy-card{ background:linear-gradient(160deg, var(--gold-bright), var(--gold)); color:var(--navy); border-radius:14px; padding:20px 14px; text-align:center; box-shadow:0 10px 24px rgba(216,163,26,.35); width:100%; }

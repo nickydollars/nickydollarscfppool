@@ -519,6 +519,7 @@ describe('app against the emulators', () => {
     assert.equal(await a.inputValue('input[data-color="4"]'), '#ffffff');
     await a.fill('input[data-seed="12"]', 'Arizona State'); await a.locator('input[data-seed="12"]').dispatchEvent('change');
     assert.equal(await a.inputValue('input[data-hex="12"]'), '#8C1D40');
+    await a.fill('#inpDeadline', new Date(Date.now() + OPEN).toISOString());   // the default deadline (Dec 18, 2026) has passed
     await a.click('#btnSaveField');
     await waitFor(a, () => /Saved/.test(document.getElementById('fieldMsg').textContent));
     const main = (await dbDocs('config')).find(d => d.id === 'main');
@@ -1325,6 +1326,59 @@ describe('app against the emulators', () => {
     const y = await m.evaluate(() => ['leaderboard', 'trashtalk', 'games'].map(id => document.getElementById(id).getBoundingClientRect().top));
     assert.ok(y[0] < y[1] && y[1] < y[2], 'phone: leaderboard, trash talk, games');
     assert.ok(await m.evaluate(() => document.documentElement.scrollWidth) <= 390);
+    await m.context().close();
+    assert.equal(JSON.stringify(await dbDocs('brackets')), before, 'brackets and timestamps are unchanged');
+  });
+
+  test('pool percentages on the bracket: finished rounds + the current one, after lock only; real matchup named; brackets untouched', async () => {
+    const base = { r89: 8, r710: 7, r611: 6, r512: 5, q1: 1, q2: 2, q3: 3, q4: 4, s1: 1, s2: 2, final: 1 };
+    const results = picks => env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'official/main'), { picks, finalTotal: null, updatedAt: Timestamp.now() }));
+    await env.withSecurityRulesDisabled(async ctx => {
+      const d = ctx.firestore();
+      for (const c of ['brackets', 'payments', 'leaderboard', 'official']) for (const x of (await getDocs(collection(d, c))).docs) await deleteDoc(x.ref);
+      const all = [{ ...base, r89: 9 }, { ...base, r710: 10 }, { ...base, r710: 10 }, { ...base, r611: 11, q1: 8, s1: 8, final: 8 }];
+      for (const [i, picks] of all.entries()) await setDoc(doc(d, 'brackets', 'share' + i), { name: 'S' + i, slot: 1, picks, tiebreak: 50, ts: Timestamp.fromMillis(1.79e12 + i) });
+    });
+    const r1 = { r89: 8, r710: 7, r611: 11, r512: 5 };
+    await results(r1);
+    const before = JSON.stringify(await dbDocs('brackets'));
+    await setConfig(env, OPEN);
+    await rebuildAsAdmin();   // counts exist, but must not show while entries are open
+    const pre = await openPage();
+    assert.equal(await pre.locator('#bracketPick .pct, #bracketPick .gm-result').count(), 0, 'nothing before lock');
+    await pre.context().close();
+
+    await setConfig(env, LOCKED);
+    const n = Object.fromEntries((await dbDocs('config')).find(d => d.id === 'main').teams.map(t => [t.seed, t.name]));
+    const m = await openPage();
+    // all matches in page order; each as "percentages on the two teams | line under the game"
+    const read = sel => m.evaluate(sel => [...document.querySelectorAll(sel + ' .match')].map(g =>
+      [...g.querySelectorAll('.pct')].map(x => x.textContent).join(' ') + ' | ' + (g.querySelector('.gm-result')?.textContent || '')), sel);
+    const has = (got, wants) => { for (const w of wants) assert.ok(got.includes(w), w + ' in ' + JSON.stringify(got)); };
+    const lines = c => waitFor(m, c => document.querySelectorAll('#bracketPick .gm-result').length === c, c);
+
+    // round one complete: rounds 1 and 2 show, round 3 does not
+    await lines(8);
+    has(await read('#bracketPick'), [`75% 25% | Expected: ${n[8]} (75%) beat ${n[9]} (25%)`, `50% 50% | Even split: ${n[7]} (50%) beat ${n[10]} (50%)`,
+      `75% 25% | Upset: ${n[11]} (25%) beat ${n[6]} (75%)`]);
+    assert.ok((await read('#bracketPick')).some(x => x.endsWith(`| ${n[1]} (75%) vs ${n[8]} (25%)`)), 'quarterfinal not played yet');
+
+    // round two in progress: its results get labels one by one; round 3 still waits, then appears with the last result
+    await results({ ...r1, q1: 8, q2: 7, q3: 11 });
+    await waitFor(m, () => document.querySelectorAll('#games .gm-won').length === 3);
+    await lines(8);
+    assert.ok((await read('#bracketPick')).some(x => x.endsWith(`| Upset: ${n[8]} (25%) beat ${n[1]} (75%)`)));
+    await results({ ...r1, q1: 8, q2: 7, q3: 11, q4: 4 });
+    await lines(10);
+    await results({ ...r1, q1: 8, q2: 7, q3: 11, q4: 4, s1: 8, s2: 7, final: 8 });
+    await lines(11);
+
+    await m.locator('#lbTable tbody tr', { hasText: 'S0' }).click();   // S0 had 9 beating 8
+    await waitFor(m, () => document.querySelectorAll('#bracketLbDetail .gm-result').length === 11);
+    has(await read('#bracketLbDetail'), [`75% | Upset: ${n[8]} (25%) beat ${n[1]} (75%)`,   // S0 shows 1 v 9: only seed 1 was in the real game
+      ` | No picks for either team: ${n[7]} beat ${n[11]}`, ` | Expected: ${n[8]} (100%) beat ${n[7]} (0%)`]);
+    await results({ r89: 8 });   // un-saving results takes the later rounds away again
+    await lines(4);
     await m.context().close();
     assert.equal(JSON.stringify(await dbDocs('brackets')), before, 'brackets and timestamps are unchanged');
   });
