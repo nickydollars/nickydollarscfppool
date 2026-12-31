@@ -595,6 +595,45 @@ describe('app against the emulators', () => {
     await env.withSecurityRulesDisabled(async ctx => { for (const x of (await getDocs(collection(ctx.firestore(), 'chat'))).docs) await deleteDoc(x.ref); });
   });
 
+  test('open entrance: no link, or a used-up one, goes straight to the pool; brackets and chat are untouched', async () => {
+    await setConfig(env, LOCKED);
+    const seeded = { name: 'Old Timer', bracketName: 'Keep Me', slot: 1, picks: { r89: 8 }, tiebreak: 50, ts: Timestamp.now() };
+    const id = expectedId('old-timer', 1);
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), 'brackets/' + id), seeded);
+      await setDoc(doc(ctx.firestore(), 'chat/keepme'), { text: 'still here', author: 'Old Timer', ts: Timestamp.now() });
+    });
+    const snap = async () => JSON.stringify([await dbDocs('brackets'), await dbDocs('chat'), await dbDocs('payments')]);
+    const before = await snap();
+    for (const q of ['', '&k=USEDCODE1234&by=someone', '&k=' + INVITE]) {
+      const c = await browser.newContext(); const page = await c.newPage();
+      page.on('pageerror', e => pageErrors.push(String(e)));
+      await page.addInitScript(() => {   // records every view shown while loading
+        window.__views = [];
+        new MutationObserver(() => { const v = document.body && document.body.dataset.view; if (v && window.__views.at(-1) !== v) window.__views.push(v); })
+          .observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-view'] });
+      });
+      await page.goto(URL + '&open=' + INVITE + q, { waitUntil: 'domcontentloaded' });
+      await waitFor(page, () => document.body.dataset.view === 'site' && document.body.dataset.member === 'member');
+      assert.ok(!(await page.evaluate(() => window.__views)).includes('landing'), 'the invite page never flashes: ' + q);
+      assert.ok(!(await page.locator('#requestInvite').isVisible()), 'no sign-up card');
+      await page.click('#btnShowChat');
+      await waitFor(page, () => /still here/.test(document.getElementById('chatList').textContent));
+      await page.fill('#inpVenmo', '@Old-Timer'); await page.click('#btnLoad');
+      await waitFor(page, () => /Keep Me/.test(document.getElementById('myList').textContent));
+      await page.reload();
+      await waitFor(page, () => document.body.dataset.view === 'site');
+      await c.close();
+    }
+    assert.equal(await snap(), before, 'brackets, chat and payments unchanged');
+    // a rotated-out open code falls back to the invite page instead of looping
+    const c = await browser.newContext(); const page = await c.newPage();
+    await page.goto(URL + '&open=STALECODE99', { waitUntil: 'domcontentloaded' });
+    await waitFor(page, () => document.body.dataset.view === 'landing' && document.body.dataset.member === 'bad');
+    await c.close();
+    await env.withSecurityRulesDisabled(async ctx => { await deleteDoc(doc(ctx.firestore(), 'brackets/' + id)); await deleteDoc(doc(ctx.firestore(), 'chat/keepme')); });
+  });
+
   test('no code = landing only (even after launch); a wrong code is refused and not remembered', async () => {
     await setConfig(env, OPEN);
     const before = (await dbDocs('members')).length;

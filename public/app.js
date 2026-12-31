@@ -342,6 +342,10 @@ function afterConfigSnapshot(){
    Invite-only membership. ?k=CODE is remembered, removed from the address
    bar, and used once to create members/{uid}. The rules check the code.
    ===================================================================== */
+/* Open entrance: a visitor with no invite link (or a used-up one) joins with this code, so plain cfppool.com goes
+   straight to the pool. It must match secrets/invite; after "Generate new code", change it here too ('' = invite-only).
+   Emulator: off unless the URL has &open=CODE. */
+const OPEN_CODE = USE_EMULATOR ? (new URLSearchParams(location.search).get('open') || '') : 'TSQ8QHSUWE';
 const INVITE_KEY = 'cfp:invite', INVITER_KEY = 'cfp:inviteBy';
 let memberState = 'none';   // 'none' | 'checking' | 'member' | 'bad' | 'error'
 let memberDoc = null;       // this user's own members/{uid} data (for codesMade)
@@ -362,7 +366,7 @@ function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
 let memberCheckSeq = 0;
 async function checkMembership(u){
   const seq = ++memberCheckSeq;
-  const code = lsGet(INVITE_KEY);
+  const code = lsGet(INVITE_KEY) || OPEN_CODE;
   const set = st => { if(seq === memberCheckSeq){ memberState = st; onStateChange(); } };
   if(isAdmin) return set('none');                       // the admin doesn't need to be a member
   if(!u){
@@ -394,7 +398,9 @@ async function checkMembership(u){
     console.error('membership', e);
     if(e.code === 'permission-denied' || e.code === 'not-found'){
       badInviteKind = by ? 'member' : 'master';
-      lsDel(INVITE_KEY); lsDel(INVITER_KEY); set('bad');
+      lsDel(INVITE_KEY); lsDel(INVITER_KEY);
+      if(OPEN_CODE && code !== OPEN_CODE && seq === memberCheckSeq) return checkMembership(u);   // old or used link: use the open entrance
+      set('bad');
     } else set('error');
   }
 }
@@ -405,6 +411,7 @@ function view(){
   if(p === 'loading' || p === 'error') return p;
   if(isAdmin) return 'site';
   if((p === 'live' || p === 'locked') && memberState === 'member') return 'site';
+  if(OPEN_CODE && (p === 'live' || p === 'locked') && (memberState === 'none' || memberState === 'checking')) return 'loading';   // joining: no flash of the invite page
   return 'landing';
 }
 
@@ -499,7 +506,7 @@ function renderLanding(){
     html = '<div class="land-msg">Checking your invite…</div>';
   }
   let note = '', warn = false;
-  if(memberState === 'error'){ note = 'Could not check your invite. Check your connection and refresh the page.'; warn = true; }
+  if(memberState === 'error'){ note = (OPEN_CODE ? 'Could not open the pool.' : 'Could not check your invite.') + ' Check your connection and refresh the page.'; warn = true; }
   else if(memberState === 'bad' && badInviteKind === 'member'){ note = 'This invite code was already used or is no longer valid. This pool is invite-only: ask the person who invited you for a new link.'; warn = true; }
   else if(memberState === 'bad' || ((p === 'live' || p === 'locked') && memberState === 'none')){ note = 'This pool is invite-only. Use the link you were texted.'; warn = memberState === 'bad'; }
   else if(memberState === 'member' && p === 'prelaunch'){ note = 'You’re in. The bracket opens ' + fmtLaunch(opensAtMs) + '. Invite friends below.'; }
@@ -864,7 +871,7 @@ function normPhone(raw){   // US mobile -> 10 digits, or null
 }
 function fmtPhone(d){ return d && d.length === 10 ? '(' + d.slice(0,3) + ') ' + d.slice(3,6) + '-' + d.slice(6) : (d || ''); }
 function renderRequestCard(){
-  const show = isAdmin || (view() === 'landing' && memberState !== 'member');
+  const show = isAdmin || (view() === 'landing' && memberState !== 'member' && !(OPEN_CODE && memberState === 'error'));
   $('requestInvite').hidden = !show;
   $('reqAdminNote').hidden = !isAdmin;
   const done = !isAdmin && lsGet(REQ_KEY) === '1';
@@ -1415,6 +1422,7 @@ async function loadInvite(){
   catch(e){ setMsg('inviteMsg', false, 'Could not load: ' + errText(e)); }
 }
 $('btnNewCode').onclick = async function(){
+  if(OPEN_CODE && currentInvite === OPEN_CODE && !confirm('cfppool.com lets everyone in with the current code. A new code sends new visitors back to the invite page until the site is updated to match. Continue?')) return;
   if(currentInvite && !confirm('Make a new invite code? The old link stops working for new people. Everyone who already joined keeps access.')) return;
   const code = newInviteCode();
   try{ await setDoc(doc(db, 'secrets', 'invite'), {code:code}); }
@@ -1436,7 +1444,7 @@ async function loadMemberCount(){
 }
 $('btnRefreshMembers').onclick = loadMemberCount;
 $('btnRemoveMembers').onclick = async function(){
-  if(!confirm('Remove ALL members? Everyone will need the invite link again (with the current code) to get back in. Brackets and chat are not deleted.')) return;
+  if(!confirm('Remove ALL members? ' + (OPEN_CODE ? 'Anyone who opens the site joins again automatically. ' : 'Everyone will need the invite link again (with the current code) to get back in. ') + 'Brackets and chat are not deleted.')) return;
   setMsg('membersMsg', null, 'Removing...');
   try{
     const docs = (await getDocs(collection(db, 'members'))).docs;
@@ -1558,7 +1566,7 @@ async function loadMembers(){
     '<td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm danger" data-rm="' + i + '">Remove</button>' +
     (invitees(r.uid).length ? ' <button class="btn btn-ghost btn-sm danger" data-rmall="' + i + '">Remove + ' + invitees(r.uid).length + ' invited</button>' : '') + '</td></tr>').join('');
   const remove = async (list, label) => {
-    if(!confirm('Remove ' + label + '? They lose access until they join again with a new invite. Brackets and chat are kept.')) return;
+    if(!confirm('Remove ' + label + '? ' + (OPEN_CODE ? 'They can rejoin just by opening the site again.' : 'They lose access until they join again with a new invite.') + ' Brackets and chat are kept.')) return;
     try{ const b = writeBatch(db); list.forEach(u => b.delete(doc(db, 'members', u))); await b.commit(); }
     catch(e){ status.textContent = 'Remove failed: ' + errText(e); return; }
     loadMembers(); loadMemberCount();
