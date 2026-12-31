@@ -53,6 +53,14 @@ The page switches by itself, live, with no reload or redeploy:
 
 The leaderboard, chat and bracket form are only put on the page for members after launch (and for the admin, with an "Admin preview" label). The rules enforce the same times on the server.
 
+## Open entrance (on since Dec 2026)
+
+Anyone who opens plain cfppool.com joins automatically with the master code, set as `OPEN_CODE` in `public/app.js`, and goes straight to the leaderboard, chat and brackets. Old and used-up invite links end up there too.
+
+- `OPEN_CODE` must match `secrets/invite`. After **Generate new code**, change it and redeploy, or new visitors get the invite page.
+- **Remove** in Admin → Members no longer keeps someone out: they rejoin on their next visit.
+- To go back to invite-only, set `OPEN_CODE` to `''` and generate a new code (the old one is public). The sections below describe that mode.
+
 ## Invite-only access
 
 Two ways in, both enforced by `firestore.rules`:
