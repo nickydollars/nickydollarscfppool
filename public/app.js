@@ -871,7 +871,7 @@ function normPhone(raw){   // US mobile -> 10 digits, or null
 }
 function fmtPhone(d){ return d && d.length === 10 ? '(' + d.slice(0,3) + ') ' + d.slice(3,6) + '-' + d.slice(6) : (d || ''); }
 function renderRequestCard(){
-  const show = isAdmin || (view() === 'landing' && memberState !== 'member' && !(OPEN_CODE && memberState === 'error'));
+  const show = !OPEN_CODE && (isAdmin || (view() === 'landing' && memberState !== 'member'));   // only when the pool is invite-only
   $('requestInvite').hidden = !show;
   $('reqAdminNote').hidden = !isAdmin;
   const done = !isAdmin && lsGet(REQ_KEY) === '1';

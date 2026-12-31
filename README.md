@@ -59,6 +59,7 @@ Anyone who opens plain cfppool.com joins automatically with the master code, set
 
 - `OPEN_CODE` must match `secrets/invite`. After **Generate new code**, change it and redeploy, or new visitors get the invite page.
 - **Remove** in Admin → Members no longer keeps someone out: they rejoin on their next visit.
+- The **Want in?** card is hidden from everyone, including the admin. Requests already received stay in Admin → Invite requests.
 - To go back to invite-only, set `OPEN_CODE` to `''` and generate a new code (the old one is public). The sections below describe that mode.
 
 ## Invite-only access

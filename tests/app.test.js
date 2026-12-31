@@ -626,6 +626,14 @@ describe('app against the emulators', () => {
       await c.close();
     }
     assert.equal(await snap(), before, 'brackets, chat and payments unchanged');
+    // the admin doesn't see the "Want in?" card either
+    const ac = await browser.newContext(); const a = await ac.newPage();
+    await a.goto(URL + '&open=' + INVITE, { waitUntil: 'domcontentloaded' });
+    await waitFor(a, () => document.body.dataset.member === 'member');
+    await a.evaluate(e => window.__cfpTest.signInGoogle(e), ADMIN_EMAIL);
+    await waitFor(a, () => document.getElementById('adminContent').style.display !== 'none');
+    assert.ok(!(await a.locator('#requestInvite').isVisible()), 'no sign-up card for the admin');
+    await ac.close();
     // a rotated-out open code falls back to the invite page instead of looping
     const c = await browser.newContext(); const page = await c.newPage();
     await page.goto(URL + '&open=STALECODE99', { waitUntil: 'domcontentloaded' });
