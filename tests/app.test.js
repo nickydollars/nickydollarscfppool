@@ -1346,6 +1346,7 @@ describe('app against the emulators', () => {
     await setConfig(env, OPEN);
     const pre = await openPage();
     assert.ok(await pre.locator('#games').isHidden(), 'not shown before lock');
+    assert.ok(await pre.locator('#results').isHidden(), 'official results not shown before lock');
     await pre.context().close();
 
     await setConfig(env, LOCKED); await results({ r89: 8 });
@@ -1357,9 +1358,18 @@ describe('app against the emulators', () => {
     assert.deepEqual(await game('r89'), { pct: ['25%', '75%'], note: '4 of 4 brackets still alive in this game', won: 1 });
     const x = await m.evaluate(() => ['leaderboard', 'games', 'trashtalk'].map(id => document.getElementById(id).getBoundingClientRect().left));
     assert.ok(x[0] < x[1] && x[1] < x[2], 'desktop: leaderboard | games | trash talk');
+    // Official Results: under that row, above My Bracket, read-only, and live
+    const res = () => m.evaluate(() => [...document.querySelectorAll('#bracketResults .picked .nm')].map(e => e.textContent));
+    assert.ok(await m.locator('#bracketResults').isVisible(), 'open on desktop');
+    assert.equal((await res()).length, 1);
+    const ry = await m.evaluate(() => [document.querySelector('.toprow').getBoundingClientRect().bottom, document.getElementById('results').getBoundingClientRect().top, document.getElementById('mybracket').getBoundingClientRect().top]);
+    assert.ok(ry[0] <= ry[1] && ry[1] < ry[2], 'results sit between the leaderboard row and My Bracket');
+    await m.evaluate(() => document.querySelectorAll('#bracketResults .teambtn').forEach(b => b.click()));
+    assert.equal((await res()).length, 1, 'visitors cannot change results');
 
     await results({ r89: 8, r710: 7, r611: 6, r512: 5 });   // no reload, no rebuild needed
     await waitFor(m, () => document.getElementById('gamesRound').textContent === 'Quarterfinals');
+    assert.equal((await res()).length, 4, 'results update without a reload');
     assert.deepEqual(await game('q1'), { pct: ['67%', '33%'], note: '3 of 4 brackets still alive in this game', won: 0 });
     assert.deepEqual((await game('q2')).pct, ['100%', '0%']);
     await results({ r89: 8, r710: 7, r611: 6, r512: 5, q1: 8, q2: 7, q3: 6, q4: 5 });

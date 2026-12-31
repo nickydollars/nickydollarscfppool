@@ -684,7 +684,8 @@ function wireLive(){
     lbInView = lbPanes.size > 0; syncLeaderboardListener();
     // Trash Talk is not tied to scrolling: it loads only after a tap on "Show Trash Talk" (see chatOpen).
   }));
-  ['leaderboard','games','mybracket'].forEach(id => paneIO.observe($(id)));
+  ['leaderboard','games','results','mybracket'].forEach(id => paneIO.observe($(id)));
+  $('resultsBox').open = window.matchMedia('(min-width: 900px)').matches;   // open on desktop, closed on phones (it is long there)
   ['leaderboard','mybracket'].forEach(id => navIO.observe($(id)));
 }
 
@@ -1057,8 +1058,17 @@ function gameShare(counts, matchId, teams){   // {live: brackets still alive in 
   if(a && b) pa = Math.min(99, Math.max(1, pa));   // never 0% or 100% while both teams have a pick
   return {live:live, pct:[pa, 100 - pa]};
 }
+function renderResults(){   // the saved official results, for everyone, after lock
+  const show = canListBrackets() && fieldSet && lbOfficialLoaded;
+  $('results').hidden = !show;
+  if(!show) return;
+  const done = MATCHES.filter(m => lbOfficial[m.id]).length;
+  $('resultsNote').textContent = done + ' of ' + TOTAL_MATCHES + ' games final. A check marks the winner.';
+  renderBracket($('bracketResults'), lbOfficial, {editable:false});
+}
 function renderGames(){
   if(!mounted) return;
+  renderResults();
   if(!entriesOpen()) renderMyBracket();   // refresh the pool percentages
   const show = canListBrackets() && fieldSet;
   $('games').hidden = !show;
